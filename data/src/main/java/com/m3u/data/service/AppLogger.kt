@@ -300,7 +300,7 @@ class AppLogger @Inject constructor(
         val currentLog = currentLogFileLocked()
         val file = currentLog.file
         val createdEntryFile = file.length() == 0L
-        val line = buildString {
+        val rawLine = buildString {
             append(timestampFormatter.format(ZonedDateTime.now()))
             append(' ')
             append(priorityLabel(priority))
@@ -311,7 +311,8 @@ class AppLogger @Inject constructor(
             throwable?.let {
                 appendLine(it.toStackTraceString())
             }
-        }.toByteArray(Charsets.UTF_8)
+        }
+        val line = CredentialRedactor.redact(rawLine).toByteArray(Charsets.UTF_8)
         file.appendBytes(line)
         if (currentLog.structureChanged) {
             refreshSnapshotLocked()

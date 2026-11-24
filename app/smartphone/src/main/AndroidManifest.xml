@@ -103,6 +103,11 @@
                 android:resource="@xml/widget_info" />
         </receiver>
 
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
+
         <profileable
             android:shell="true"
             tools:targetApi="29" />

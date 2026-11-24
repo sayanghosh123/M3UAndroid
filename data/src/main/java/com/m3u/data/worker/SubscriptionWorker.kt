@@ -6,9 +6,12 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.graphics.Color
 import android.graphics.drawable.Icon
 import android.net.Uri
+import android.os.Build
+import android.util.Log
 import androidx.hilt.work.HiltWorker
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -26,6 +29,7 @@ import com.m3u.data.parser.xtream.XtreamInput
 import com.m3u.data.repository.playlist.PlaylistDataMaintenanceCoordinator
 import com.m3u.data.repository.playlist.PlaylistRepository
 import com.m3u.data.repository.programme.ProgrammeRepository
+import com.m3u.data.service.AppLogger
 import com.m3u.i18n.R.string
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
@@ -45,6 +49,7 @@ class SubscriptionWorker @AssistedInject constructor(
     private val programmeRepository: ProgrammeRepository,
     private val notificationManager: NotificationManager,
     private val workManager: WorkManager,
+    private val appLogger: AppLogger,
 ) : CoroutineWorker(context, params) {
     private val dataSource = inputData
         .getString(INPUT_STRING_DATA_SOURCE_VALUE)
@@ -66,6 +71,11 @@ class SubscriptionWorker @AssistedInject constructor(
     override suspend fun doWork(): Result = coroutineScope {
         dataSource ?: return@coroutineScope Result.failure()
         createChannel()
+        appLogger.recordDiagnostic(
+            priority = Log.INFO,
+            tag = "SubscriptionWorker",
+            message = "doWork started: source=${dataSource.value} requireExisting=$requireExistingPlaylist workId=$id",
+        )
         coroutineContext[Job]?.invokeOnCompletion { cause ->
             when (cause) {
                 null -> {}
@@ -119,12 +129,28 @@ class SubscriptionWorker @AssistedInject constructor(
                             createN10nBuilder()
                                 .setContentText(findCompleteContentText(total))
                                 .buildThenNotify()
+                            appLogger.recordDiagnostic(
+                                priority = Log.INFO,
+                                tag = "SubscriptionWorker",
+                                message = "doWork completed: source=m3u total=$total workId=$id",
+                            )
                             Result.success()
                         }
                         result
                     } catch (cancelled: CancellationException) {
+                        appLogger.recordDiagnostic(
+                            priority = Log.WARN,
+                            tag = "SubscriptionWorker",
+                            message = "doWork cancelled: source=m3u workId=$id",
+                        )
                         throw cancelled
                     } catch (error: Exception) {
+                        appLogger.recordDiagnostic(
+                            priority = Log.WARN,
+                            tag = "SubscriptionWorker",
+                            message = "doWork failed: source=m3u workId=$id error=${error.javaClass.simpleName}: ${error.message}",
+                            throwable = error,
+                        )
                         throw error
                     }
                 }
@@ -148,8 +174,19 @@ class SubscriptionWorker @AssistedInject constructor(
                         .collect()
                     Result.success()
                 } catch (cancelled: CancellationException) {
+                    appLogger.recordDiagnostic(
+                        priority = Log.WARN,
+                        tag = "SubscriptionWorker",
+                        message = "doWork cancelled: source=epg workId=$id",
+                    )
                     throw cancelled
                 } catch (e: Exception) {
+                    appLogger.recordDiagnostic(
+                        priority = Log.WARN,
+                        tag = "SubscriptionWorker",
+                        message = "doWork failed: source=epg workId=$id error=${e.javaClass.simpleName}: ${e.message}",
+                        throwable = e,
+                    )
                     createN10nBuilder()
                         .setContentText(context.getString(string.ui_error_unknown))
                         .setActions(retryAction)
@@ -203,10 +240,26 @@ class SubscriptionWorker @AssistedInject constructor(
                         createN10nBuilder()
                             .setContentText(findCompleteContentText(total))
                             .buildThenNotify()
+                        appLogger.recordDiagnostic(
+                            priority = Log.INFO,
+                            tag = "SubscriptionWorker",
+                            message = "doWork completed: source=xtream total=$total workId=$id",
+                        )
                         Result.success()
                         } catch (cancelled: CancellationException) {
+                            appLogger.recordDiagnostic(
+                                priority = Log.WARN,
+                                tag = "SubscriptionWorker",
+                                message = "doWork cancelled: source=xtream workId=$id",
+                            )
                             throw cancelled
                         } catch (e: Exception) {
+                            appLogger.recordDiagnostic(
+                                priority = Log.WARN,
+                                tag = "SubscriptionWorker",
+                                message = "doWork failed: source=xtream workId=$id error=${e.javaClass.simpleName}: ${e.message}",
+                                throwable = e,
+                            )
                             createN10nBuilder()
                                 .setContentText(context.getString(string.ui_error_unknown))
                                 .setActions(retryAction)
@@ -242,7 +295,17 @@ class SubscriptionWorker @AssistedInject constructor(
     }
 
     override suspend fun getForegroundInfo(): ForegroundInfo {
-        return ForegroundInfo(notificationId, createN10nBuilder().build())
+        createChannel()
+        val notification = createN10nBuilder().build()
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ForegroundInfo(
+                notificationId,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+            )
+        } else {
+            ForegroundInfo(notificationId, notification)
+        }
     }
 
     private fun createN10nBuilder(): Notification.Builder =

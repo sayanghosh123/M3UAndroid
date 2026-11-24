@@ -57,6 +57,7 @@ import com.m3u.data.repository.provider.ProviderLifecycleCoordinator
 import com.m3u.data.repository.provider.SubscriptionProviderRepository
 import com.m3u.data.service.AppLogger
 import com.m3u.data.service.internal.PlaybackResilience
+import com.m3u.data.telemetry.CredentialRedactor
 import com.m3u.data.worker.SubscriptionWorker
 import com.m3u.data.worker.ProviderRefreshWorker
 import com.m3u.data.worker.epgSubscriptionWorkName
@@ -249,6 +250,11 @@ internal class PlaylistRepositoryImpl @Inject constructor(
     ) {
         callback(0)
         timber.d("Importing M3U subscription")
+        appLogger?.recordDiagnostic(
+            priority = Log.INFO,
+            tag = "PlaylistSync",
+            message = CredentialRedactor.redact("Starting M3U sync for url=$sourceUrl"),
+        )
         val startedAtNs = System.nanoTime()
         val httpStatuses = mutableListOf<Int>()
         var liveCount = 0
@@ -389,6 +395,11 @@ internal class PlaylistRepositoryImpl @Inject constructor(
     ): Unit = PlaylistDataMaintenanceCoordinator.withExclusive {
         val startedAtNs = System.nanoTime()
         val input = XtreamInput(basicUrl, username, password, type)
+        appLogger?.recordDiagnostic(
+            priority = Log.INFO,
+            tag = "PlaylistSync",
+            message = CredentialRedactor.redact("Starting Xtream sync (type=${type ?: "all"}) for url=$basicUrl"),
+        )
         xtreamParser.clearHttpStatusHistory()
         var liveCount = 0
         var movieCount = 0
