@@ -58,6 +58,9 @@ class AppLogger @Inject constructor(
     private val exportsDir: File by lazy {
         File(context.cacheDir, "log-exports").apply { mkdirs() }
     }
+    private val telemetryQueueDir: File by lazy {
+        File(context.filesDir, "telemetry_queue")
+    }
 
     private val _snapshot = MutableStateFlow(AppLogSnapshot())
     val snapshot: StateFlow<AppLogSnapshot> get() = _snapshot.asStateFlow()
@@ -260,7 +263,8 @@ class AppLogger @Inject constructor(
 
     private fun createEmailAttachmentLocked(): Uri? {
         val files = logFilesLocked()
-        if (files.isEmpty()) return null
+        val telemetryFiles = telemetryQueueFilesLocked()
+        if (files.isEmpty() && telemetryFiles.isEmpty()) return null
 
         exportsDir.mkdirs()
         pruneExportsLocked()
@@ -271,11 +275,19 @@ class AppLogger @Inject constructor(
         )
         ZipOutputStream(FileOutputStream(zipFile)).use { zip ->
             zip.putNextEntry(ZipEntry("summary.txt"))
-            zip.write(createSummary(files).toByteArray(Charsets.UTF_8))
+            zip.write(createSummary(files, telemetryFiles).toByteArray(Charsets.UTF_8))
             zip.closeEntry()
 
             files.forEach { file ->
                 zip.putNextEntry(ZipEntry(file.name))
+                file.inputStream().use { input ->
+                    input.copyTo(zip)
+                }
+                zip.closeEntry()
+            }
+
+            telemetryFiles.forEach { file ->
+                zip.putNextEntry(ZipEntry("telemetry_queue/${file.name}"))
                 file.inputStream().use { input ->
                     input.copyTo(zip)
                 }
@@ -324,7 +336,10 @@ class AppLogger @Inject constructor(
         }
     }
 
-    private fun createSummary(files: List<File>): String = buildString {
+    private fun createSummary(
+        files: List<File>,
+        telemetryFiles: List<File> = emptyList(),
+    ): String = buildString {
         appendLine("repository=${publisher.repository}")
         appendLine("applicationId=${publisher.applicationId}")
         appendLine("versionName=${publisher.versionName}")
@@ -334,7 +349,8 @@ class AppLogger @Inject constructor(
         appendLine("logLevel=${priorityLabel(minPriority)}")
         appendLine("exportedAt=${timestampFormatter.format(ZonedDateTime.now())}")
         appendLine("logFiles=${files.size}")
-        appendLine("totalBytes=${files.sumOf(File::length)}")
+        appendLine("telemetryBundles=${telemetryFiles.size}")
+        appendLine("totalBytes=${files.sumOf(File::length) + telemetryFiles.sumOf(File::length)}")
     }
 
     private fun currentLogFileLocked(): CurrentLogFile {
@@ -404,6 +420,18 @@ class AppLogger @Inject constructor(
             ?.filter {
                 it.isFile &&
                         it.extension.equals("log", ignoreCase = true) &&
+                        it.length() > 0L
+            }
+            ?.sortedByDescending(File::lastModified)
+            ?: emptyList()
+    }
+
+    private fun telemetryQueueFilesLocked(): List<File> {
+        return telemetryQueueDir.listFiles()
+            ?.filter {
+                it.isFile &&
+                        it.extension.equals("json", ignoreCase = true) &&
+                        !it.name.equals("fingerprints.json", ignoreCase = true) &&
                         it.length() > 0L
             }
             ?.sortedByDescending(File::lastModified)
