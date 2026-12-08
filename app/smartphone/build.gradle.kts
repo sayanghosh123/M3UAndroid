@@ -22,6 +22,12 @@ extensions.configure<KotlinAndroidProjectExtension> {
 }
 
 val m3uMockServerUrl = providers.gradleProperty("m3uMockServerUrl").orElse("http://10.0.2.2:8080")
+val gitShortSha = providers.exec {
+    commandLine("git", "rev-parse", "--short", "HEAD")
+}.standardOutput.asText.map { it.trim() }.orElse("dev")
+val gitCommitCount = providers.exec {
+    commandLine("git", "rev-list", "--count", "HEAD")
+}.standardOutput.asText.map { it.trim().toIntOrNull() ?: 0 }.orElse(0)
 
 android {
     namespace = "com.m3u.smartphone"
@@ -30,8 +36,8 @@ android {
         applicationId = "com.m3u.smartphone"
         minSdk = 26
         targetSdk = 36
-        versionCode = 146
-        versionName = "1.15.2"
+        versionCode = 146 + gitCommitCount.get()
+        versionName = "1.15.2-${gitShortSha.get()}"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         testInstrumentationRunnerArguments["m3uMockServerUrl"] = m3uMockServerUrl.get()
