@@ -71,6 +71,16 @@ class SubscriptionWorker @AssistedInject constructor(
     override suspend fun doWork(): Result = coroutineScope {
         dataSource ?: return@coroutineScope Result.failure()
         createChannel()
+        try {
+            setForeground(getForegroundInfo())
+        } catch (e: Exception) {
+            appLogger.recordDiagnostic(
+                priority = Log.WARN,
+                tag = "SubscriptionWorker",
+                message = "setForeground failed: ${e.message}",
+                throwable = e,
+            )
+        }
         appLogger.recordDiagnostic(
             priority = Log.INFO,
             tag = "SubscriptionWorker",
