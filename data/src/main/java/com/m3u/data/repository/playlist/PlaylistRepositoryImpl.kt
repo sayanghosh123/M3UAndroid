@@ -100,7 +100,7 @@ import java.util.UUID
 import javax.inject.Inject
 
 private const val BUFFER_M3U_CAPACITY = 500
-private const val BUFFER_XTREAM_CAPACITY = 100
+private const val BUFFER_XTREAM_CAPACITY = 1000
 private const val MAX_STAGED_CHANNELS = 1_000_000
 private const val MAX_STAGED_CHANNEL_BYTES = 512L * 1024L * 1024L
 private const val MAX_STAGED_CHANNEL_RECORD_BYTES = 1024 * 1024
