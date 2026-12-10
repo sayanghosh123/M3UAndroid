@@ -1,5 +1,6 @@
 package com.m3u.smartphone.ui
 
+import com.m3u.business.playlist.navigateToPlaylist
 import android.app.ActivityOptions
 import android.content.Intent
 import android.os.Build
@@ -581,7 +582,10 @@ private fun AppContent(
                     isVodOrSeriesPlaylist = false,
                     onClick = { channel ->
                         coroutineScope.launch {
-                            if (helper.play(MediaCommand.Common(channel.id))) {
+                            if (channel.playlistUrl.contains("type=series", ignoreCase = true)) {
+                                searchBarState.animateToCollapsed()
+                                navController.navigateToPlaylist(channel.playlistUrl)
+                            } else if (helper.play(MediaCommand.Common(channel.id))) {
                                 navigateToChannel()
                             }
                         }
