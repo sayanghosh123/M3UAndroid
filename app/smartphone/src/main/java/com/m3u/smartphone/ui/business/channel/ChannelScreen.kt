@@ -154,17 +154,21 @@ fun ChannelRoute(
             viewModel.recordVideo(uri)
         }
 
-    LifecycleResumeEffect(Unit) {
-        with(helper) {
-            isSystemBarUseDarkMode = true
-            onPipModeChanged = OnPipModeChanged { info ->
-                isPipMode = info.isInPictureInPictureMode
-                if (!isPipMode) {
-                    maskState.wake()
-                    isAutoZappingMode = false
-                }
+    DisposableEffect(helper) {
+        helper.onPipModeChanged = OnPipModeChanged { info ->
+            isPipMode = info.isInPictureInPictureMode
+            if (!isPipMode) {
+                maskState.wake()
+                isAutoZappingMode = false
             }
         }
+        onDispose {
+            helper.onPipModeChanged = null
+        }
+    }
+
+    LifecycleResumeEffect(Unit) {
+        helper.isSystemBarUseDarkMode = true
         onPauseOrDispose {
             viewModel.closeDlnaDevices()
         }
@@ -347,6 +351,7 @@ fun ChannelRoute(
     if (castState.isAvailable) {
         GoogleCastRoutePickerBridge(
             onReady = { openGoogleCastDialog = it },
+            onRelease = { openGoogleCastDialog = null },
             modifier = Modifier
                 .size(1.dp)
                 .alpha(0f)
@@ -394,6 +399,7 @@ fun ChannelRoute(
 @Composable
 private fun GoogleCastRoutePickerBridge(
     onReady: (() -> Unit) -> Unit,
+    onRelease: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     AndroidView(
@@ -403,6 +409,7 @@ private fun GoogleCastRoutePickerBridge(
                 onReady { performClick() }
             }
         },
+        onRelease = { onRelease() },
         modifier = modifier
     )
 }

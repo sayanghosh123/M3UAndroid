@@ -15,6 +15,10 @@ import com.m3u.data.service.AppLogger
 import com.m3u.smartphone.cast.GoogleCastBootstrap
 import com.m3u.smartphone.startup.ApplicationStartupTask
 import dagger.hilt.android.HiltAndroidApp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import org.acra.config.mailSender
 import org.acra.config.notification
 import org.acra.data.StringFormat
@@ -33,6 +37,8 @@ class M3UApplication : Application(), Configuration.Provider {
 
     @Inject
     lateinit var startupTasks: Set<@JvmSuppressWildcards ApplicationStartupTask>
+
+    private val startupIoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
         super.onCreate()
@@ -60,17 +66,19 @@ class M3UApplication : Application(), Configuration.Provider {
         }
         mainThreadWatchdog.start()
         telemetryCoordinator.schedulePendingUploadsAsync()
-        initializePersistedUriPermissionLeases(this)
-        val workManager = WorkManager.getInstance(this)
-        PersistedUriPermissionCleanupWorker.enqueueRecovery(
-            workManager
-        )
-        ProviderCredentialRecoveryWorker.enqueue(workManager)
-        ProviderSessionCleanupWorker.enqueue(
-            workManager = workManager,
-        )
-        ExtensionPluginBootstrapWorker.enqueue(workManager)
-        startupTasks.forEach { task -> task.enqueue(workManager) }
+        startupIoScope.launch {
+            initializePersistedUriPermissionLeases(this@M3UApplication)
+            val workManager = WorkManager.getInstance(this@M3UApplication)
+            PersistedUriPermissionCleanupWorker.enqueueRecovery(
+                workManager
+            )
+            ProviderCredentialRecoveryWorker.enqueue(workManager)
+            ProviderSessionCleanupWorker.enqueue(
+                workManager = workManager,
+            )
+            ExtensionPluginBootstrapWorker.enqueue(workManager)
+            startupTasks.forEach { task -> task.enqueue(workManager) }
+        }
     }
 
     override fun attachBaseContext(base: Context?) {

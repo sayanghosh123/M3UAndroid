@@ -3,15 +3,19 @@ package com.m3u.smartphone.ui.business.channel
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
+import android.view.ViewGroup
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.AbstractComposeView
+import androidx.core.app.PictureInPictureModeChangedInfo
+import androidx.core.util.Consumer
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
-import androidx.appcompat.app.AppCompatActivity
 import com.m3u.business.channel.ChannelViewModel
 import com.m3u.core.foundation.Contracts
 import com.m3u.data.database.model.isSeries
@@ -49,6 +53,17 @@ class PlayerActivity : AppCompatActivity() {
     @Inject
     lateinit var googleCastManager: GoogleCastManager
 
+    private val pipModeChangedListener = Consumer<PictureInPictureModeChangedInfo> { info ->
+        isInPipMode = info.isInPictureInPictureMode
+        if (!info.isInPictureInPictureMode && lifecycle.currentState !in arrayOf(
+                Lifecycle.State.RESUMED,
+                Lifecycle.State.STARTED
+            )
+        ) {
+            viewModel.destroy()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -70,16 +85,7 @@ class PlayerActivity : AppCompatActivity() {
                 }
             }
         }
-        addOnPictureInPictureModeChangedListener {
-            isInPipMode = it.isInPictureInPictureMode
-            if (!it.isInPictureInPictureMode && lifecycle.currentState !in arrayOf(
-                    Lifecycle.State.RESUMED,
-                    Lifecycle.State.STARTED
-                )
-            ) {
-                viewModel.destroy()
-            }
-        }
+        addOnPictureInPictureModeChangedListener(pipModeChangedListener)
     }
 
     private fun playFromShortcuts(channelId: Int) {
@@ -139,7 +145,27 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        super.onDestroy()
+        removeOnPictureInPictureModeChangedListener(pipModeChangedListener)
+        helper.onPipModeChanged = null
+        isInPipMode = false
+        disposeComposeViews()
         viewModel.destroy()
+        super.onDestroy()
+    }
+
+    private fun disposeComposeViews() {
+        val contentView = window?.decorView?.findViewById<ViewGroup>(android.R.id.content) ?: return
+        val composeViews = buildList {
+            for (index in 0 until contentView.childCount) {
+                val child = contentView.getChildAt(index)
+                if (child is AbstractComposeView) {
+                    add(child)
+                }
+            }
+        }
+        composeViews.forEach { composeView ->
+            composeView.disposeComposition()
+            contentView.removeView(composeView)
+        }
     }
 }

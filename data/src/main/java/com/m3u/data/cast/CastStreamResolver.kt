@@ -6,6 +6,9 @@ import com.m3u.data.database.model.Playlist
 import com.m3u.data.database.model.isSeries
 import com.m3u.data.database.model.isVod
 import com.m3u.data.repository.provider.SubscriptionProviderRepository
+import com.m3u.data.service.PlaybackFailureClassifier
+import com.m3u.data.service.PlaybackFailureCounter
+import com.m3u.data.service.PlaybackFailureSource
 import com.m3u.data.service.internal.PlaybackResilience
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -30,17 +33,21 @@ class CastStreamResolver internal constructor(
     private val relayServer: CastHttpRelayServer,
     private val subscriptionProviderRepository: SubscriptionProviderRepository?,
     private val fallbackUserAgent: String = PlaybackResilience.DEFAULT_USER_AGENT,
+    private val failureCounter: PlaybackFailureCounter = PlaybackFailureCounter(),
+    probeTimeoutSeconds: Long = 8L,
 ) {
     @Inject
     constructor(
         @OkhttpClient(false) okHttpClient: OkHttpClient,
         relayServer: CastHttpRelayServer,
         subscriptionProviderRepository: SubscriptionProviderRepository,
+        failureCounter: PlaybackFailureCounter,
     ) : this(
         baseOkHttpClient = okHttpClient,
         relayServer = relayServer,
         subscriptionProviderRepository = subscriptionProviderRepository,
         fallbackUserAgent = PlaybackResilience.DEFAULT_USER_AGENT,
+        failureCounter = failureCounter,
     )
 
     private val timber = Timber.tag("CastStreamResolver")
@@ -48,8 +55,8 @@ class CastStreamResolver internal constructor(
     private val probeClient: OkHttpClient = baseOkHttpClient.newBuilder()
         .followRedirects(true)
         .followSslRedirects(true)
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
+        .connectTimeout(probeTimeoutSeconds, TimeUnit.SECONDS)
+        .readTimeout(probeTimeoutSeconds, TimeUnit.SECONDS)
         .build()
 
     private data class ProbeResult(
@@ -57,6 +64,11 @@ class CastStreamResolver internal constructor(
         val contentType: String?,
         val statusCode: Int,
         val redirectCount: Int,
+    )
+
+    private data class ProbeAttempt(
+        val result: ProbeResult? = null,
+        val error: Throwable? = null,
     )
 
     suspend fun resolveForCast(
@@ -96,18 +108,33 @@ class CastStreamResolver internal constructor(
 
         val hlsCandidate = CastStreamAdapter.adaptUrlForHlsIfLive(cleanUrl, isLive = isLive)
         var targetUrl = hlsCandidate
-        var probe = probeStream(hlsCandidate, resolvedHeaders.headers)
+        var probeAttempt = probeStream(hlsCandidate, resolvedHeaders.headers)
+        var probe = probeAttempt.result
 
-        // If the server explicitly rejected the adapted .m3u8 URL (e.g. non-Xtream .ts-only link),
-        // fall back cleanly to the original URL so the relay can still serve/passthrough it.
-        if (hlsCandidate != cleanUrl && probe != null && probe.statusCode in FALLBACK_ON_STATUS_CODES) {
-            timber.d("Adapted HLS URL returned ${probe.statusCode}; falling back to original URL")
-            val fallbackProbe = probeStream(cleanUrl, resolvedHeaders.headers)
-            if (fallbackProbe == null || fallbackProbe.statusCode in 200..299) {
+        // If the server explicitly rejected the adapted .m3u8 URL (e.g. non-Xtream .ts-only link
+        // or nonstandard status like 999), fall back cleanly to the original URL.
+        val shouldTryOriginalUrl = hlsCandidate != cleanUrl && probe != null && (
+            probe.statusCode in FALLBACK_ON_STATUS_CODES || probe.statusCode !in 100..599
+        )
+        if (shouldTryOriginalUrl) {
+            timber.d("Adapted HLS URL returned HTTP ${probe.statusCode}; falling back to original URL")
+            val fallbackAttempt = probeStream(cleanUrl, resolvedHeaders.headers)
+            val fallbackProbe = fallbackAttempt.result
+            if (fallbackProbe != null && fallbackProbe.statusCode in 200..299) {
                 targetUrl = cleanUrl
+                probeAttempt = fallbackAttempt
                 probe = fallbackProbe
+            } else if (fallbackProbe == null && fallbackAttempt.error == null) {
+                targetUrl = cleanUrl
+                probeAttempt = fallbackAttempt
+                probe = null
+            } else {
+                probeAttempt = fallbackAttempt
+                probe = fallbackProbe ?: probe
             }
         }
+
+        recordProbeFailureIfNeeded(probeAttempt)
 
         val resolvedFinalUrl = probe?.finalUrl ?: targetUrl
         val contentType = CastStreamAdapter.inferCastContentType(
@@ -155,19 +182,25 @@ class CastStreamResolver internal constructor(
         )
     }
 
-    private fun probeStream(url: String, headers: Map<String, String>): ProbeResult? {
-        val headResult = executeProbe(url, headers, useRangeGet = false)
-        if (headResult != null && headResult.statusCode !in setOf(403, 405, 501)) {
-            return headResult
+    private fun probeStream(url: String, headers: Map<String, String>): ProbeAttempt {
+        val headAttempt = executeProbe(url, headers, useRangeGet = false)
+        val headResult = headAttempt.result
+        if (headResult != null && headResult.statusCode !in HEAD_FALLBACK_STATUS_CODES) {
+            return headAttempt
         }
-        return executeProbe(url, headers, useRangeGet = true) ?: headResult
+        val getAttempt = executeProbe(url, headers, useRangeGet = true)
+        return when {
+            getAttempt.result != null -> getAttempt
+            getAttempt.error != null -> getAttempt
+            else -> headAttempt
+        }
     }
 
     private fun executeProbe(
         url: String,
         headers: Map<String, String>,
         useRangeGet: Boolean,
-    ): ProbeResult? {
+    ): ProbeAttempt {
         val builder = Request.Builder().url(url)
         headers.forEach { (key, value) ->
             if (key.isNotBlank() && value.isNotBlank()) {
@@ -179,18 +212,44 @@ class CastStreamResolver internal constructor(
         } else {
             builder.head()
         }
-        return runCatching {
+        return try {
             probeClient.newCall(builder.build()).execute().use { response ->
-                ProbeResult(
-                    finalUrl = response.request.url.toString(),
-                    contentType = response.header("Content-Type"),
-                    statusCode = response.code,
-                    redirectCount = countRedirects(response),
+                ProbeAttempt(
+                    result = ProbeResult(
+                        finalUrl = response.request.url.toString(),
+                        contentType = response.header("Content-Type"),
+                        statusCode = response.code,
+                        redirectCount = countRedirects(response),
+                    )
                 )
             }
-        }.onFailure { error ->
-            timber.d(error, "Cast probe failed for stream")
-        }.getOrNull()
+        } catch (error: Exception) {
+            ProbeAttempt(error = error)
+        }
+    }
+
+    private fun recordProbeFailureIfNeeded(attempt: ProbeAttempt) {
+        val error = attempt.error
+        if (error != null) {
+            val classified = failureCounter.record(
+                PlaybackFailureClassifier.classifyThrowable(
+                    source = PlaybackFailureSource.CAST_PROBE,
+                    throwable = error,
+                )
+            )
+            timber.w("Cast probe failed: %s", classified.sanitizedSummary)
+            return
+        }
+        val statusCode = attempt.result?.statusCode ?: return
+        if (statusCode !in 200..299) {
+            val classified = failureCounter.record(
+                PlaybackFailureClassifier.classifyHttpStatus(
+                    source = PlaybackFailureSource.CAST_PROBE,
+                    statusCode = statusCode,
+                )
+            )
+            timber.w("Cast probe received non-2xx upstream status: %s", classified.sanitizedSummary)
+        }
     }
 
     private fun countRedirects(response: Response): Int {
@@ -205,5 +264,6 @@ class CastStreamResolver internal constructor(
 
     private companion object {
         private val FALLBACK_ON_STATUS_CODES = setOf(400, 404, 410, 415)
+        private val HEAD_FALLBACK_STATUS_CODES = setOf(403, 405, 501)
     }
 }

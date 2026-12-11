@@ -14,6 +14,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import com.m3u.data.service.PlaybackFailureCategory
+import com.m3u.data.service.PlaybackFailureClassifier
 import com.m3u.i18n.R.string
 import kotlin.math.absoluteValue
 import kotlin.time.Duration
@@ -42,9 +44,46 @@ internal object ChannelMaskUtils {
     }
 
     @Composable
-    fun playbackExceptionDisplayText(e: PlaybackException?): String = when (e) {
-        null -> ""
-        else -> "[${e.errorCode}] ${e.errorCodeName}"
+    fun playbackExceptionDisplayText(e: PlaybackException?): String {
+        if (e == null) return ""
+        val classified = PlaybackFailureClassifier.classifyDirectPlayback(e)
+        return when (classified.category) {
+            PlaybackFailureCategory.UPSTREAM_HTTP_CLIENT_ERROR -> {
+                val code = classified.httpStatusCode ?: e.errorCode
+                stringResource(string.feat_channel_playback_error_http_client, code)
+            }
+
+            PlaybackFailureCategory.UPSTREAM_HTTP_SERVER_ERROR -> {
+                val code = classified.httpStatusCode ?: e.errorCode
+                stringResource(string.feat_channel_playback_error_http_server, code)
+            }
+
+            PlaybackFailureCategory.UPSTREAM_HTTP_NONSTANDARD -> {
+                val code = classified.httpStatusCode ?: e.errorCode
+                stringResource(string.feat_channel_playback_error_http_nonstandard, code)
+            }
+
+            PlaybackFailureCategory.NETWORK_TIMEOUT ->
+                stringResource(string.feat_channel_playback_error_timeout)
+
+            PlaybackFailureCategory.CONNECTION_ABORTED ->
+                stringResource(string.feat_channel_playback_error_aborted)
+
+            PlaybackFailureCategory.NETWORK_UNREACHABLE ->
+                stringResource(string.feat_channel_playback_error_unreachable)
+
+            PlaybackFailureCategory.UNSUPPORTED_FORMAT ->
+                stringResource(string.feat_channel_playback_error_format)
+
+            PlaybackFailureCategory.DECODER_FAILURE ->
+                stringResource(string.feat_channel_playback_error_decoder)
+
+            PlaybackFailureCategory.BEHIND_LIVE_WINDOW ->
+                stringResource(string.feat_channel_playback_error_behind_live)
+
+            PlaybackFailureCategory.OTHER ->
+                stringResource(string.feat_channel_playback_error_generic, e.errorCode, e.errorCodeName)
+        }
     }
 
     @Composable

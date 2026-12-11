@@ -73,6 +73,8 @@ import com.m3u.data.repository.provider.ProviderPlaybackSession
 import com.m3u.data.repository.provider.SubscriptionProviderRepository
 import com.m3u.data.service.ExternalPlaybackTarget
 import com.m3u.data.service.MediaCommand
+import com.m3u.data.service.PlaybackFailureClassifier
+import com.m3u.data.service.PlaybackFailureCounter
 import com.m3u.data.service.PlayerManager
 import com.m3u.data.service.PlayerTelemetrySnapshot
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -120,6 +122,7 @@ class PlayerManagerImpl @Inject constructor(
     private val cache: Cache,
     private val settings: Settings,
     private val publisher: Publisher,
+    private val failureCounter: PlaybackFailureCounter,
 ) : PlayerManager, MediaSession.Callback {
     private val timber = Timber.tag("PlayerManagerImpl")
     private val mainCoroutineScope = CoroutineScope(Dispatchers.Main)
@@ -954,9 +957,12 @@ class PlayerManagerImpl @Inject constructor(
     ) {
         reconnectRetryJob?.cancel()
         reconnectRetryJob = mainCoroutineScope.launch {
+            val classified = PlaybackFailureClassifier.classifyDirectPlayback(exception)
             timber.w(
-                exception,
-                "Transient playback error (${PlaybackException.getErrorCodeName(exception.errorCode)}); reconnecting in ${delayMs}ms (attempt=$transientRetryAttempt)"
+                "Transient direct playback error (%s); reconnecting in %dms (attempt=%d)",
+                classified.sanitizedSummary,
+                delayMs,
+                transientRetryAttempt,
             )
             delay(delayMs)
             if (!providerSessionState.isCurrent(generation)) return@launch
@@ -971,7 +977,10 @@ class PlayerManagerImpl @Inject constructor(
         generation: Long,
         exception: PlaybackException,
     ) {
-        timber.e(exception, PlaybackException.getErrorCodeName(exception.errorCode))
+        val classified = failureCounter.record(
+            PlaybackFailureClassifier.classifyDirectPlayback(exception)
+        )
+        timber.e("Direct playback failed: %s", classified.sanitizedSummary)
         closeProviderSessionForGenerationAsync(
             generation = generation,
             reason = ProviderPlaybackCloseReason.PLAYBACK_FAILED,
@@ -1304,7 +1313,7 @@ class PlayerManagerImpl @Inject constructor(
             return continueWatchingCondition.isStoringSupported(currentPlayer)
         }
         if (!checkContinueWatching()) {
-            timber.w("failed to storeContinueWatching, playback is not supported.")
+            timber.d("skip storeContinueWatching, playback is not supported.")
             return
         }
         playbackPosition
@@ -1347,7 +1356,11 @@ class PlayerManagerImpl @Inject constructor(
         channelUrl: String,
         ignorePositionCondition: Boolean = false
     ) {
-        timber.d("resetContinueWatching, channelUrl=$channelUrl, ignorePositionCondition=$ignorePositionCondition")
+        timber.d(
+            "resetContinueWatching, channelUrl=%s, ignorePositionCondition=%s",
+            PlaybackFailureClassifier.redactStreamDiagnostics(channelUrl),
+            ignorePositionCondition,
+        )
         val channelPreference = getChannelPreference(channelUrl)
         val player = this@PlayerManagerImpl.player.value
         withContext(Dispatchers.Main) {

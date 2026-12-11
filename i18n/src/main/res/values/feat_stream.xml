@@ -4,6 +4,16 @@
     <string name="feat_channel_playback_state_buffering">buffering</string>
     <string name="feat_channel_playback_state_ready">ready</string>
     <string name="feat_channel_playback_state_ended">completed</string>
+    <string name="feat_channel_playback_error_http_client">Stream unavailable (HTTP %1$d). Try replay, refresh your playlist, or open in an external player.</string>
+    <string name="feat_channel_playback_error_http_server">Stream server error (HTTP %1$d). Tap replay in a moment or try another channel.</string>
+    <string name="feat_channel_playback_error_http_nonstandard">Stream rejected by provider (HTTP %1$d). Try replay, open in an external player, or refresh your playlist.</string>
+    <string name="feat_channel_playback_error_timeout">Stream timed out. Check your connection and tap replay to try again.</string>
+    <string name="feat_channel_playback_error_aborted">Stream connection interrupted. Tap replay to reconnect.</string>
+    <string name="feat_channel_playback_error_unreachable">Cannot reach stream server. Check your connection and tap replay.</string>
+    <string name="feat_channel_playback_error_format">Unsupported stream format. Try opening in an external player or refreshing your playlist.</string>
+    <string name="feat_channel_playback_error_decoder">Video decoder error. Tap replay or try opening in an external player.</string>
+    <string name="feat_channel_playback_error_behind_live">Live stream fell behind. Tap replay to jump back to live.</string>
+    <string name="feat_channel_playback_error_generic">Playback failed ([%1$d] %2$s). Tap replay to try again.</string>
     <string name="feat_channel_tooltip_on_back_pressed">back</string>
     <string name="feat_channel_tooltip_mute">mute</string>
     <string name="feat_channel_tooltip_unmute">unmute</string>
