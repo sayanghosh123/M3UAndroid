@@ -26,6 +26,7 @@ import androidx.work.workDataOf
 import com.m3u.data.R
 import com.m3u.data.database.model.DataSource
 import com.m3u.data.parser.xtream.XtreamInput
+import com.m3u.data.repository.playlist.EmptyPlaylistRefreshException
 import com.m3u.data.repository.playlist.PlaylistDataMaintenanceCoordinator
 import com.m3u.data.repository.playlist.PlaylistRepository
 import com.m3u.data.repository.programme.ProgrammeRepository
@@ -95,7 +96,7 @@ class SubscriptionWorker @AssistedInject constructor(
 
                 else -> {
                     createN10nBuilder()
-                        .setContentText(context.getString(string.ui_error_unknown))
+                        .setContentText(resolveErrorContentText(cause))
                         .setActions(retryAction)
                         .setColor(Color.RED)
                         .buildThenNotify()
@@ -271,7 +272,7 @@ class SubscriptionWorker @AssistedInject constructor(
                                 throwable = e,
                             )
                             createN10nBuilder()
-                                .setContentText(context.getString(string.ui_error_unknown))
+                                .setContentText(resolveErrorContentText(e))
                                 .setActions(retryAction)
                                 .setColor(Color.RED)
                                 .buildThenNotify()
@@ -343,6 +344,13 @@ class SubscriptionWorker @AssistedInject constructor(
 
     private fun findProgrammeProgressContentText(count: Int) =
         context.getString(string.data_worker_subscription_content_programme_progress, count)
+
+    private fun resolveErrorContentText(error: Throwable): String =
+        if (error is EmptyPlaylistRefreshException) {
+            context.getString(string.data_worker_subscription_error_empty_refresh)
+        } else {
+            context.getString(string.ui_error_unknown)
+        }
 
     private val cancelAction: Notification.Action by lazy {
         Notification.Action.Builder(
