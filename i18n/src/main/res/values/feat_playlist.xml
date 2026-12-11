@@ -17,4 +17,9 @@
     <string name="feat_playlist_media_live">Live</string>
     <string name="feat_playlist_media_movies">Movies</string>
     <string name="feat_playlist_media_series">Series</string>
+    <string name="feat_playlist_view_mode_description">Display mode</string>
+    <string name="feat_playlist_view_mode_posters">Posters</string>
+    <string name="feat_playlist_view_mode_list">List</string>
+    <string name="feat_playlist_view_mode_posters_description">Show items as posters</string>
+    <string name="feat_playlist_view_mode_list_description">Show items as a descriptive list</string>
 </resources>

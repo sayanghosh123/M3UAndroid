@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
@@ -27,6 +28,7 @@ import androidx.paging.compose.itemKey
 import com.m3u.business.playlist.ChannelWithProgramme
 import com.m3u.data.database.model.Channel
 import com.m3u.core.foundation.architecture.preferences.PreferencesKeys
+import com.m3u.core.foundation.architecture.preferences.VodPlaylistViewMode
 import com.m3u.core.foundation.architecture.preferences.preferenceOf
 import com.m3u.core.foundation.components.CircularProgressIndicator
 import com.m3u.smartphone.ui.material.ktx.plus
@@ -48,19 +50,21 @@ internal fun ChannelGallery(
     reloadThumbnail: suspend (channelUrl: String) -> Uri?,
     syncThumbnail: suspend (channelUrl: String) -> Uri?,
     modifier: Modifier = Modifier,
+    viewMode: VodPlaylistViewMode = VodPlaylistViewMode.POSTERS,
     contentPadding: PaddingValues = PaddingValues(0.dp)
 ) {
     val spacing = LocalSpacing.current
 
     val noPictureMode by preferenceOf(PreferencesKeys.NO_PICTURE_MODE)
 
-    val actualRowCount by remember(isVodOrSeriesPlaylist, rowCount) {
+    val actualRowCount by remember(isVodOrSeriesPlaylist, viewMode, rowCount) {
         derivedStateOf {
-            when {
-                noPictureMode -> rowCount
-                isVodOrSeriesPlaylist -> rowCount + 2
-                else -> rowCount
-            }
+            resolveGalleryColumnCount(
+                isVodOrSeriesPlaylist = isVodOrSeriesPlaylist,
+                viewMode = viewMode,
+                rowCount = rowCount,
+                noPictureMode = noPictureMode,
+            )
         }
     }
 
@@ -115,16 +119,21 @@ internal fun ChannelGallery(
                         recently = recently,
                         zapping = zapping == channel,
                         isVodOrSeriesPlaylist = isVodOrSeriesPlaylist,
+                        viewMode = viewMode,
                         onClick = { onClick(channel) },
                         onLongClick = { onLongClick(channel) },
                         modifier = Modifier.fillMaxWidth()
                     )
                 } else {
+                    val isDescriptiveList = isVodOrSeriesPlaylist && viewMode == VodPlaylistViewMode.LIST
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .aspectRatio(4 / 3f)
+                            .let { base ->
+                                if (isDescriptiveList) base.height(72.dp)
+                                else base.aspectRatio(4 / 3f)
+                            }
                     ) {
                         CircularProgressIndicator()
                     }

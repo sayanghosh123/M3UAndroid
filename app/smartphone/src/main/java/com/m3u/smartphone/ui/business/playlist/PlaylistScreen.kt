@@ -70,6 +70,7 @@ import com.m3u.business.playlist.PlaylistMediaSection
 import com.m3u.business.playlist.PlaylistViewModel
 import com.m3u.data.database.model.StreamKind
 import com.m3u.core.foundation.architecture.preferences.PreferencesKeys
+import com.m3u.core.foundation.architecture.preferences.VodPlaylistViewMode
 import com.m3u.core.foundation.architecture.preferences.mutablePreferenceOf
 import com.m3u.core.foundation.architecture.preferences.preferenceOf
 import com.m3u.core.foundation.ui.thenIf
@@ -84,6 +85,8 @@ import com.m3u.data.service.MediaCommand
 import com.m3u.i18n.R.string
 import com.m3u.smartphone.ui.business.playlist.components.ChannelGallery
 import com.m3u.smartphone.ui.business.playlist.components.PlaylistTabRow
+import com.m3u.smartphone.ui.business.playlist.components.PlaylistViewModeToggle
+import com.m3u.smartphone.ui.business.playlist.components.shouldShowVodViewModeToggle
 import com.m3u.smartphone.ui.common.helper.Action
 import com.m3u.smartphone.ui.common.helper.Fob
 import com.m3u.smartphone.ui.common.helper.LocalHelper
@@ -124,6 +127,10 @@ internal fun PlaylistRoute(
     val autoRefreshChannels by preferenceOf(PreferencesKeys.AUTO_REFRESH_CHANNELS)
     var rowCount by mutablePreferenceOf(PreferencesKeys.ROW_COUNT)
     var godMode by mutablePreferenceOf(PreferencesKeys.GOD_MODE)
+    var vodViewModeValue by mutablePreferenceOf(PreferencesKeys.VOD_PLAYLIST_VIEW_MODE)
+    val vodViewMode = remember(vodViewModeValue) {
+        VodPlaylistViewMode.fromStorageValue(vodViewModeValue)
+    }
 
     val zapping by viewModel.zapping.collectAsStateWithLifecycle()
     val playlistUrl by viewModel.playlistUrl.collectAsStateWithLifecycle()
@@ -197,6 +204,7 @@ internal fun PlaylistRoute(
                 effectiveStreamKind == StreamKind.MOVIE ||
                 effectiveStreamKind == StreamKind.SERIES,
             isSeriesPlaylist = isSeriesPlaylist,
+            vodViewMode = vodViewMode,
             mediaSections = mediaSections,
         ),
         actions = PlaylistScreenActions(
@@ -204,6 +212,7 @@ internal fun PlaylistRoute(
             onHideCategory = { viewModel.onHideCategory(it) },
             onSort = { viewModel.sort(it) },
             onSelectMediaSection = { viewModel.selectMediaSection(it) },
+            onSelectVodViewMode = { vodViewModeValue = it.storageValue },
             onPlayChannel = { channel ->
                 if (!isSeriesPlaylist) {
                     coroutineScope.launch {
@@ -320,6 +329,7 @@ private data class PlaylistScreenState(
     val contentPadding: PaddingValues,
     val isVodPlaylist: Boolean,
     val isSeriesPlaylist: Boolean,
+    val vodViewMode: VodPlaylistViewMode,
     val mediaSections: List<PlaylistMediaSection>,
 )
 
@@ -328,6 +338,7 @@ private data class PlaylistScreenActions(
     val onHideCategory: (String) -> Unit,
     val onSort: (Sort) -> Unit,
     val onSelectMediaSection: (Int?) -> Unit,
+    val onSelectVodViewMode: (VodPlaylistViewMode) -> Unit,
     val onPlayChannel: (Channel) -> Unit,
     val onOpenInExternalPlayer: (Channel) -> Unit,
     val onScrollUp: () -> Unit,
@@ -482,6 +493,7 @@ private fun PlaylistScreen(
                 zapping = state.zapping,
                 recently = state.sort == Sort.RECENTLY,
                 isVodOrSeriesPlaylist = state.isVodPlaylist || state.isSeriesPlaylist,
+                viewMode = state.vodViewMode,
                 onClick = actions.onPlayChannel,
                 contentPadding = state.contentPadding.minus(state.contentPadding.only(WindowInsetsSides.Top)),
                 onLongClick = {
@@ -522,6 +534,7 @@ private fun PlaylistScreen(
                 }
             }
         }
+        val isVodOrSeriesPlaylist = state.isVodPlaylist || state.isSeriesPlaylist
         val showTabsOnly = isExpanded && categories.size > 1
         if (!showTabsOnly) {
             AnimatedVisibility(
@@ -529,6 +542,12 @@ private fun PlaylistScreen(
                 enter = fadeIn(animationSpec = tween(400)),
             ) {
                 tabs()
+            }
+            if (shouldShowVodViewModeToggle(isVodOrSeriesPlaylist)) {
+                PlaylistViewModeToggle(
+                    selectedMode = state.vodViewMode,
+                    onSelectMode = actions.onSelectVodViewMode,
+                )
             }
             gallery()
         } else {

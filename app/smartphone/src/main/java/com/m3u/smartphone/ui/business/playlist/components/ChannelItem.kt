@@ -26,6 +26,7 @@ import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -44,6 +45,7 @@ import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import coil.size.Size
 import com.m3u.core.foundation.architecture.preferences.PreferencesKeys
+import com.m3u.core.foundation.architecture.preferences.VodPlaylistViewMode
 import com.m3u.core.foundation.architecture.preferences.preferenceOf
 import com.m3u.core.foundation.components.CircularProgressIndicator
 import com.m3u.data.database.model.Channel
@@ -72,7 +74,8 @@ internal fun ChannelItem(
     onLongClick: () -> Unit,
     programme: Programme?,
     modifier: Modifier = Modifier,
-    isVodOrSeriesPlaylist: Boolean = true
+    isVodOrSeriesPlaylist: Boolean = true,
+    viewMode: VodPlaylistViewMode = VodPlaylistViewMode.POSTERS,
 ) {
     val context = LocalContext.current
     val spacing = LocalSpacing.current
@@ -81,10 +84,16 @@ internal fun ChannelItem(
 
     val recentlyString = stringResource(string.ui_sort_recently)
     val neverPlayedString = stringResource(string.ui_sort_never_played)
+    val favouriteDescription = stringResource(string.ui_title_favourite)
 
     val noPictureMode by preferenceOf(PreferencesKeys.NO_PICTURE_MODE)
+    val presentation = resolveChannelItemPresentation(
+        isVodOrSeriesPlaylist = isVodOrSeriesPlaylist,
+        viewMode = viewMode,
+        noPictureMode = noPictureMode,
+    )
 
-    val star = remember(favourite) {
+    val star = remember(favourite, favouriteDescription) {
         movableContentOf {
             Crossfade(
                 targetState = favourite,
@@ -93,12 +102,32 @@ internal fun ChannelItem(
                 if (favourite) {
                     Icon(
                         imageVector = Icons.Rounded.Star,
-                        contentDescription = null,
+                        contentDescription = favouriteDescription,
                         tint = Color(0xffffcd3c)
                     )
                 }
             }
         }
+    }
+
+    val recentlyText = if (recently) {
+        remember(channel.seen, recentlyString, neverPlayedString) {
+            val now = Clock.System.now()
+            val instant = Instant.fromEpochMilliseconds(channel.seen)
+            val duration = now - instant
+            duration.toComponents { days, hours, minutes, seconds, _ ->
+                when {
+                    channel.seen == 0L -> neverPlayedString
+                    days > 0 -> days.days.toString()
+                    hours > 0 -> hours.hours.toString()
+                    minutes > 0 -> minutes.minutes.toString()
+                    seconds > 0 -> seconds.seconds.toString()
+                    else -> recentlyString
+                }
+            }
+        }
+    } else {
+        null
     }
 
     OutlinedCard(
@@ -107,8 +136,8 @@ internal fun ChannelItem(
         colors = CardDefaults.cardColors(MaterialTheme.colorScheme.surfaceContainer),
         shape = AbsoluteSmoothCornerShape(spacing.medium, 65)
     ) {
-        when {
-            !noPictureMode && isVodOrSeriesPlaylist -> {
+        when (presentation) {
+            ChannelItemPresentation.POSTER -> {
                 Box(
                     modifier = Modifier
                         .combinedClickable(
@@ -168,7 +197,54 @@ internal fun ChannelItem(
                 }
             }
 
-            else -> {
+            ChannelItemPresentation.DESCRIPTIVE_LIST -> {
+                val programmeText = programme?.readText()?.text
+                val supportingText = resolveDescriptiveListSupportingText(
+                    category = channel.category,
+                    recentlyText = recentlyText,
+                    programmeText = programmeText,
+                )
+                val showThumbnail = shouldShowDescriptiveListThumbnail(
+                    noPictureMode = noPictureMode,
+                    cover = cover,
+                )
+                ListItem(
+                    headlineContent = {
+                        Text(
+                            text = channel.title.trim(),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    },
+                    leadingContent = composableOf(showThumbnail) {
+                        AsyncImage(
+                            model = cover,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(width = 48.dp, height = 68.dp)
+                                .clip(AbsoluteSmoothCornerShape(spacing.small, 65))
+                        )
+                    },
+                    supportingContent = composableOf(supportingText != null) {
+                        Text(
+                            text = supportingText.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = LocalContentColor.current.copy(0.68f),
+                        )
+                    },
+                    trailingContent = star,
+                    colors = ListItemDefaults.colors(Color.Transparent),
+                    modifier = Modifier
+                        .combinedClickable(
+                            onClick = onClick,
+                            onLongClick = onLongClick
+                        )
+                        .then(modifier)
+                )
+            }
+
+            ChannelItemPresentation.STANDARD_ROW -> {
                 ListItem(
                     headlineContent = {
                         Text(
@@ -189,23 +265,9 @@ internal fun ChannelItem(
                     },
                     supportingContent = {
                         when {
-                            recently -> {
+                            recentlyText != null -> {
                                 Text(
-                                    text = remember(channel.seen) {
-                                        val now = Clock.System.now()
-                                        val instant = Instant.fromEpochMilliseconds(channel.seen)
-                                        val duration = now - instant
-                                        duration.toComponents { days, hours, minutes, seconds, _ ->
-                                            when {
-                                                channel.seen == 0L -> neverPlayedString
-                                                days > 0 -> days.days.toString()
-                                                hours > 0 -> hours.hours.toString()
-                                                minutes > 0 -> minutes.minutes.toString()
-                                                seconds > 0 -> seconds.seconds.toString()
-                                                else -> recentlyString
-                                            }
-                                        }
-                                    },
+                                    text = recentlyText,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = LocalContentColor.current.copy(0.56f)
                                 )
