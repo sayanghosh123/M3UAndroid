@@ -212,7 +212,7 @@ internal fun PlaylistRoute(
                         }
                     }
                 } else {
-                    viewModel.series.value = channel
+                    viewModel.selectSeries(channel)
                 }
             },
             onOpenInExternalPlayer = { channel ->
@@ -221,7 +221,7 @@ internal fun PlaylistRoute(
                         helper.openInExternalPlayer(MediaCommand.Common(channel.id))
                     }
                 } else {
-                    viewModel.series.value = channel
+                    viewModel.selectSeries(channel)
                 }
             },
             onScrollUp = { viewModel.scrollUp.value = eventOf(Unit) },
@@ -301,7 +301,7 @@ internal fun PlaylistRoute(
             },
             onRefresh = { viewModel.seriesReplay.value += 1 },
             onDismissRequest = {
-                viewModel.series.value = null
+                viewModel.dismissSeries()
             }
         )
     }
