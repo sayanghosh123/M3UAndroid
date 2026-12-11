@@ -131,4 +131,110 @@ class GoogleDriveTelemetryClientTest {
             assertIs<DriveUploadResult.PermanentFailure>(permResult)
         }
     }
+
+    @Test
+    fun `uploadBundle exposes only whitelisted Google Drive error reasons without leaking raw bodies`(): Unit = runBlocking {
+        val keyPair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+        val pkcs8Pem = buildString {
+            appendLine("-----BEGIN PRIVATE KEY-----")
+            appendLine(Base64.getMimeEncoder(64, "\n".toByteArray()).encodeToString(keyPair.private.encoded))
+            append("-----END PRIVATE KEY-----")
+        }
+
+        MockWebServer().use { server ->
+            server.start()
+            val serviceAccount = GoogleServiceAccountKey(
+                type = "service_account",
+                privateKey = pkcs8Pem,
+                clientEmail = "telemetry-bot@m3u-test.iam.gserviceaccount.com",
+                tokenUri = server.url("/token").toString(),
+            )
+            val client = GoogleDriveTelemetryClient(OkHttpClient())
+            val uploadUrl = server.url("/upload").toString()
+
+            val cases = listOf(
+                Triple("storageQuotaExceeded", DriveFailureReason.STORAGE_QUOTA_EXCEEDED, false),
+                Triple("insufficientFilePermissions", DriveFailureReason.INSUFFICIENT_FILE_PERMISSIONS, false),
+                Triple("forbidden", DriveFailureReason.FORBIDDEN, false),
+                Triple("authError", DriveFailureReason.AUTH_ERROR, false),
+                Triple("userRateLimitExceeded", DriveFailureReason.RATE_LIMIT_EXCEEDED, true),
+                Triple("unlistedInternalReason", DriveFailureReason.UNKNOWN, false),
+            )
+
+            for ((rawReason, expectedReason, expectRetryable) in cases) {
+                server.enqueue(MockResponse(code = 200, body = """{"access_token":"tok"}"""))
+                server.enqueue(
+                    MockResponse(
+                        code = 403,
+                        body = """
+                            {
+                              "error": {
+                                "code": 403,
+                                "message": "SENSITIVE_RAW_MESSAGE ya29.secret_token_value folder_secret_id",
+                                "errors": [
+                                  {
+                                    "domain": "usageLimits",
+                                    "reason": "$rawReason",
+                                    "message": "SENSITIVE_INNER_DETAIL"
+                                  }
+                                ]
+                              }
+                            }
+                        """.trimIndent(),
+                    )
+                )
+
+                val result = client.uploadBundle(
+                    serviceAccount = serviceAccount,
+                    folderId = "folder_abc",
+                    fileName = "b1.json",
+                    contentJson = "{}",
+                    fingerprint = "fp1",
+                    uploadEndpoint = uploadUrl,
+                )
+
+                val message = if (expectRetryable) {
+                    val failure = assertIs<DriveUploadResult.RetryableFailure>(result)
+                    assertEquals(403, failure.statusCode)
+                    assertEquals(expectedReason, failure.reason)
+                    failure.message
+                } else {
+                    val failure = assertIs<DriveUploadResult.PermanentFailure>(result)
+                    assertEquals(403, failure.statusCode)
+                    assertEquals(expectedReason, failure.reason)
+                    failure.message
+                }
+
+                assertTrue(!message.contains("SENSITIVE_RAW_MESSAGE"))
+                assertTrue(!message.contains("SENSITIVE_INNER_DETAIL"))
+                assertTrue(!message.contains("ya29.secret_token_value"))
+                assertTrue(!message.contains("folder_secret_id"))
+                assertTrue(!message.contains("unlistedInternalReason"))
+                if (expectedReason != DriveFailureReason.UNKNOWN) {
+                    assertTrue(message.contains(expectedReason.wireCode))
+                }
+            }
+
+            // OAuth invalid_grant maps to AUTH_ERROR and never leaks error_description.
+            server.enqueue(
+                MockResponse(
+                    code = 400,
+                    body = """{"error":"invalid_grant","error_description":"SECRET_OAUTH_DESCRIPTION"}""",
+                )
+            )
+            val oauthResult = client.uploadBundle(
+                serviceAccount = serviceAccount,
+                folderId = "folder_abc",
+                fileName = "b1.json",
+                contentJson = "{}",
+                fingerprint = "fp1",
+                uploadEndpoint = uploadUrl,
+            )
+            val oauthFailure = assertIs<DriveUploadResult.PermanentFailure>(oauthResult)
+            assertEquals(400, oauthFailure.statusCode)
+            assertEquals(DriveFailureReason.AUTH_ERROR, oauthFailure.reason)
+            assertTrue(oauthFailure.message.contains("authError"))
+            assertTrue(!oauthFailure.message.contains("SECRET_OAUTH_DESCRIPTION"))
+        }
+    }
 }

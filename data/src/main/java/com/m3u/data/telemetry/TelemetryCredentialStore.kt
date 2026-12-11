@@ -68,7 +68,8 @@ class TelemetryCredentialStore @Inject constructor(
         preferences.edit()
             .putString(KEY_HANDLE, handle.value)
             .putString(KEY_CLIENT_EMAIL, parsed.clientEmail)
-            .putString(KEY_LAST_UPLOAD_ERROR, null)
+            .remove(KEY_LAST_UPLOAD_ERROR)
+            .remove(KEY_LAST_UPLOAD_ERROR_REASON)
             .apply()
         return parsed
     }
@@ -95,6 +96,8 @@ class TelemetryCredentialStore @Inject constructor(
         preferences.edit()
             .remove(KEY_HANDLE)
             .remove(KEY_CLIENT_EMAIL)
+            .remove(KEY_LAST_UPLOAD_ERROR)
+            .remove(KEY_LAST_UPLOAD_ERROR_REASON)
             .apply()
     }
 
@@ -103,13 +106,32 @@ class TelemetryCredentialStore @Inject constructor(
         preferences.edit()
             .putLong(KEY_LAST_UPLOAD_AT, epochMs)
             .remove(KEY_LAST_UPLOAD_ERROR)
+            .remove(KEY_LAST_UPLOAD_ERROR_REASON)
             .apply()
     }
 
     @Synchronized
-    fun recordUploadError(message: String) {
+    fun recordUploadError(
+        message: String,
+        reason: DriveFailureReason? = null,
+    ) {
         preferences.edit()
             .putString(KEY_LAST_UPLOAD_ERROR, CredentialRedactor.redact(message).take(240))
+            .apply {
+                if (reason != null && reason != DriveFailureReason.UNKNOWN) {
+                    putString(KEY_LAST_UPLOAD_ERROR_REASON, reason.wireCode)
+                } else {
+                    remove(KEY_LAST_UPLOAD_ERROR_REASON)
+                }
+            }
+            .apply()
+    }
+
+    @Synchronized
+    fun clearUploadError() {
+        preferences.edit()
+            .remove(KEY_LAST_UPLOAD_ERROR)
+            .remove(KEY_LAST_UPLOAD_ERROR_REASON)
             .apply()
     }
 
@@ -121,6 +143,12 @@ class TelemetryCredentialStore @Inject constructor(
     fun lastUploadError(): String? =
         preferences.getString(KEY_LAST_UPLOAD_ERROR, null)?.takeIf(String::isNotBlank)
 
+    @Synchronized
+    fun lastUploadErrorReason(): DriveFailureReason? =
+        DriveFailureReason.fromWireCode(
+            preferences.getString(KEY_LAST_UPLOAD_ERROR_REASON, null)
+        )
+
     private companion object {
         const val PREFERENCES_NAME = "telemetry-drive-credentials"
         const val TELEMETRY_EXTENSION_ID = "com.m3u.data.telemetry"
@@ -129,5 +157,6 @@ class TelemetryCredentialStore @Inject constructor(
         const val KEY_CLIENT_EMAIL = "service_account_email"
         const val KEY_LAST_UPLOAD_AT = "last_upload_at_ms"
         const val KEY_LAST_UPLOAD_ERROR = "last_upload_error"
+        const val KEY_LAST_UPLOAD_ERROR_REASON = "last_upload_error_reason"
     }
 }

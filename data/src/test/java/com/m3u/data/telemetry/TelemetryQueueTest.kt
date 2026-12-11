@@ -50,6 +50,23 @@ class TelemetryQueueTest {
         }
     }
 
+    @Test
+    fun `listPendingFiles strictly excludes hprof heap dumps`() {
+        val tempDir = Files.createTempDirectory("telemetry-queue-hprof-test").toFile()
+        try {
+            val store = TelemetryQueueStore(queueDir = tempDir)
+            store.enqueue(sampleBundle(id = "1", fingerprint = "fp-1", createdAtMs = 1_700_000_000_000L))
+            java.io.File(tempDir, "leak-dump.hprof").writeBytes(byteArrayOf(0x4A, 0x41, 0x56, 0x41))
+            java.io.File(tempDir, "leak-dump.hprof.gz").writeBytes(byteArrayOf(0x1F, 0x8B.toByte()))
+
+            val pending = store.listPendingFiles()
+            assertEquals(1, pending.size)
+            assertEquals("json", pending.single().extension)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
     private fun sampleBundle(
         id: String,
         fingerprint: String,

@@ -14,7 +14,16 @@ object CredentialRedactor {
         """(?i)\b(Bearer|Basic)\s+[A-Za-z0-9\-._~+/]+=*"""
     )
     private val HEADER_SECRET_REGEX = Regex(
-        """(?im)^(\s*(?:Authorization|Proxy-Authorization|Cookie|Set-Cookie|X-Api-Key|X-Auth-Token)\s*:\s*).*$"""
+        """(?im)^(\s*(?:Authorization|Proxy-Authorization|Cookie|Set-Cookie|X-Api-Key|X-Auth-Token|Api-Key)\s*:\s*).*$"""
+    )
+    private val INLINE_COOKIE_HEADER_REGEX = Regex(
+        """(?i)\b((?:Cookie|Set-Cookie)\s*:\s*)(?!\[REDACTED)[^\r\n"'}]+"""
+    )
+    private val INLINE_AUTH_HEADER_REGEX = Regex(
+        """(?i)\b((?:Authorization|Proxy-Authorization|X-Api-Key|X-Auth-Token|Api-Key)\s*:\s*)(?!\[REDACTED)(?:(?:Bearer|Basic|Token|ApiKey)\s+)?[^\s,;}"']+"""
+    )
+    private val RAW_API_TOKEN_REGEX = Regex(
+        """\b(?:eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|ya29\.[A-Za-z0-9\-._~+/]+|AIza[0-9A-Za-z\-_]{20,}|sk-[A-Za-z0-9\-_]{16,}|gh[pousr]_[A-Za-z0-9]{20,})\b"""
     )
     private val URL_USERINFO_REGEX = Regex(
         """(?i)\b((?:https?|rtmps?|rtsp|udp)://)([^/\s:@?#]+):([^/\s@?#]+)@"""
@@ -23,10 +32,10 @@ object CredentialRedactor {
         """(?i)(/(?:live|movie|series|timeshift)/)([^/\s?#]+)/([^/\s?#]+)(/)"""
     )
     private val QUERY_SECRET_REGEX = Regex(
-        """(?i)([?&;,\s])(username|user|password|pass|passwd|token|auth|key|apikey|api_key|secret|sig|signature|session|cookie|access_token|refresh_token|client_secret|jwt|assertion)(=)([^&\s#"'`,;)}\]]+)"""
+        """(?i)(^|[?&;,\s(\[{])(username|user|password|pass|passwd|pwd|token|auth|bearer|key|apikey|api_key|api-key|x-api-key|x-auth-token|secret|sig|signature|session|cookie|access_token|access-token|refresh_token|refresh-token|id_token|client_secret|jwt|assertion)(=)([^&\s#"'`,;)}\]]+)"""
     )
     private val JSON_SECRET_REGEX = Regex(
-        """(?i)("?(?:username|user|password|pass|passwd|token|auth|apiKey|api_key|secret|private_key|access_token|refresh_token|client_secret)"?\s*[:=]\s*")((?!\[REDACTED)[^"]+)(")"""
+        """(?i)("?(?:username|user|password|pass|passwd|pwd|token|auth|authorization|cookie|set-cookie|apiKey|api_key|api-key|x-api-key|x-auth-token|secret|private_key|access_token|refresh_token|id_token|client_secret|jwt|assertion)"?\s*[:=]\s*")((?!\[REDACTED)[^"]+)(")"""
     )
     private val URL_AUTHORITY_REGEX = Regex(
         """(?i)\b((?:https?|rtmps?|rtsp|udp)://)(?:[^\s/?#@]+@)?(?:\[[^\]]+\]|[^/\s:?#]+)(?::\d{1,5})?"""
@@ -39,7 +48,10 @@ object CredentialRedactor {
         if (input.isEmpty()) return input
         var sanitized = PEM_PRIVATE_KEY_REGEX.replace(input, "[REDACTED_PRIVATE_KEY]")
         sanitized = HEADER_SECRET_REGEX.replace(sanitized, "$1[REDACTED]")
+        sanitized = INLINE_COOKIE_HEADER_REGEX.replace(sanitized, "$1[REDACTED]")
+        sanitized = INLINE_AUTH_HEADER_REGEX.replace(sanitized, "$1[REDACTED]")
         sanitized = BEARER_REGEX.replace(sanitized, "$1 [REDACTED]")
+        sanitized = RAW_API_TOKEN_REGEX.replace(sanitized, "[REDACTED_TOKEN]")
         sanitized = URL_USERINFO_REGEX.replace(sanitized, "$1[REDACTED_CREDENTIALS]@")
         sanitized = XTREAM_PATH_REGEX.replace(sanitized, "$1[REDACTED_USER]/[REDACTED_PASS]$4")
         sanitized = QUERY_SECRET_REGEX.replace(sanitized, "$1$2$3[REDACTED]")

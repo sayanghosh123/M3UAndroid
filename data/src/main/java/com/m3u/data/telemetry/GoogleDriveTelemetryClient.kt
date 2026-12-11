@@ -21,10 +21,73 @@ import java.util.Base64
 import javax.inject.Inject
 import javax.inject.Singleton
 
+enum class DriveFailureReason(val wireCode: String) {
+    STORAGE_QUOTA_EXCEEDED("storageQuotaExceeded"),
+    INSUFFICIENT_FILE_PERMISSIONS("insufficientFilePermissions"),
+    FORBIDDEN("forbidden"),
+    AUTH_ERROR("authError"),
+    NOT_FOUND("notFound"),
+    RATE_LIMIT_EXCEEDED("rateLimitExceeded"),
+    UNKNOWN("unknown");
+
+    companion object {
+        fun fromWireCode(code: String?): DriveFailureReason? =
+            entries.firstOrNull { it.wireCode.equals(code?.trim(), ignoreCase = true) }
+
+        /**
+         * Maps only whitelisted Google Drive API / OAuth error reason strings to a safe enum.
+         * Unrecognized strings always collapse to [UNKNOWN] so raw server text is never surfaced.
+         */
+        fun fromGoogleReason(rawReason: String?): DriveFailureReason =
+            when (rawReason?.trim()?.lowercase()) {
+                "storagequotaexceeded",
+                "quotaexceeded",
+                -> STORAGE_QUOTA_EXCEEDED
+
+                "insufficientfilepermissions",
+                "insufficientpermissions",
+                -> INSUFFICIENT_FILE_PERMISSIONS
+
+                "forbidden",
+                "cannotaddparent",
+                "appnotauthorizedtofile",
+                "domainpolicy",
+                -> FORBIDDEN
+
+                "autherror",
+                "unauthorized",
+                "invalidcredentials",
+                "invalid_grant",
+                "invalid_client",
+                "unauthorized_client",
+                "access_denied",
+                -> AUTH_ERROR
+
+                "notfound",
+                -> NOT_FOUND
+
+                "ratelimitexceeded",
+                "userratelimitexceeded",
+                "dailylimitexceeded",
+                -> RATE_LIMIT_EXCEEDED
+
+                else -> UNKNOWN
+            }
+    }
+}
+
 sealed interface DriveUploadResult {
     data class Success(val fileId: String?) : DriveUploadResult
-    data class RetryableFailure(val statusCode: Int?, val message: String) : DriveUploadResult
-    data class PermanentFailure(val statusCode: Int?, val message: String) : DriveUploadResult
+    data class RetryableFailure(
+        val statusCode: Int?,
+        val message: String,
+        val reason: DriveFailureReason? = null,
+    ) : DriveUploadResult
+    data class PermanentFailure(
+        val statusCode: Int?,
+        val message: String,
+        val reason: DriveFailureReason? = null,
+    ) : DriveUploadResult
 }
 
 @Singleton
@@ -59,14 +122,23 @@ class GoogleDriveTelemetryClient @Inject constructor(
             )
         } catch (failure: DriveHttpException) {
             return@withContext if (failure.statusCode >= 500 || failure.statusCode == 429) {
-                DriveUploadResult.RetryableFailure(failure.statusCode, failure.message)
+                DriveUploadResult.RetryableFailure(
+                    statusCode = failure.statusCode,
+                    message = failure.message,
+                    reason = failure.reason,
+                )
             } else {
-                DriveUploadResult.PermanentFailure(failure.statusCode, failure.message)
+                DriveUploadResult.PermanentFailure(
+                    statusCode = failure.statusCode,
+                    message = failure.message,
+                    reason = failure.reason,
+                )
             }
         } catch (failure: Throwable) {
             return@withContext DriveUploadResult.PermanentFailure(
                 statusCode = null,
-                message = failure.message ?: "Failed to create Google Drive OAuth assertion",
+                message = "Failed to create Google Drive OAuth assertion",
+                reason = DriveFailureReason.AUTH_ERROR,
             )
         }
 
@@ -101,24 +173,40 @@ class GoogleDriveTelemetryClient @Inject constructor(
                         }.getOrNull()
                         DriveUploadResult.Success(fileId)
                     }
-                    response.code == 429 || response.code >= 500 -> {
-                        DriveUploadResult.RetryableFailure(
-                            statusCode = response.code,
-                            message = "Google Drive temporary failure (${response.code})",
-                        )
-                    }
                     else -> {
-                        DriveUploadResult.PermanentFailure(
-                            statusCode = response.code,
-                            message = "Google Drive rejected upload (${response.code})",
-                        )
+                        val parsedReason = parseDriveErrorReason(responseText, response.code)
+                        val isRetryable = response.code == 429 ||
+                            response.code >= 500 ||
+                            parsedReason == DriveFailureReason.RATE_LIMIT_EXCEEDED
+                        if (isRetryable) {
+                            DriveUploadResult.RetryableFailure(
+                                statusCode = response.code,
+                                message = formatSafeFailureMessage(
+                                    prefix = "Google Drive temporary failure",
+                                    statusCode = response.code,
+                                    reason = parsedReason,
+                                ),
+                                reason = parsedReason,
+                            )
+                        } else {
+                            DriveUploadResult.PermanentFailure(
+                                statusCode = response.code,
+                                message = formatSafeFailureMessage(
+                                    prefix = "Google Drive rejected upload",
+                                    statusCode = response.code,
+                                    reason = parsedReason,
+                                ),
+                                reason = parsedReason,
+                            )
+                        }
                     }
                 }
             }
         } catch (failure: IOException) {
             DriveUploadResult.RetryableFailure(
                 statusCode = null,
-                message = failure.message ?: "Network error uploading diagnostic bundle",
+                message = "Network error uploading diagnostic bundle",
+                reason = null,
             )
         }
     }
@@ -173,17 +261,75 @@ class GoogleDriveTelemetryClient @Inject constructor(
         okHttpClient.newCall(request).execute().use { response ->
             val responseText = response.body.string()
             if (!response.isSuccessful) {
+                val reason = parseOAuthErrorReason(responseText, response.code)
                 throw DriveHttpException(
                     statusCode = response.code,
-                    message = "OAuth token exchange failed (${response.code})",
+                    message = formatSafeFailureMessage(
+                        prefix = "OAuth token exchange failed",
+                        statusCode = response.code,
+                        reason = reason,
+                    ),
+                    reason = reason,
                 )
             }
             val token = json.decodeFromString(OAuthTokenResponse.serializer(), responseText)
             if (token.accessToken.isBlank()) {
-                throw DriveHttpException(response.code, "OAuth response missing access_token")
+                throw DriveHttpException(
+                    statusCode = response.code,
+                    message = "OAuth response missing access_token",
+                    reason = DriveFailureReason.AUTH_ERROR,
+                )
             }
             return token.accessToken
         }
+    }
+
+    internal fun parseDriveErrorReason(
+        responseText: String,
+        statusCode: Int,
+    ): DriveFailureReason {
+        val parsedError = runCatching {
+            json.decodeFromString(DriveErrorEnvelope.serializer(), responseText).error
+        }.getOrNull()
+        val firstReason = parsedError?.errors?.firstOrNull { !it.reason.isNullOrBlank() }?.reason
+        val mapped = DriveFailureReason.fromGoogleReason(firstReason)
+        if (mapped != DriveFailureReason.UNKNOWN) {
+            return mapped
+        }
+        return when (statusCode) {
+            401 -> DriveFailureReason.AUTH_ERROR
+            404 -> DriveFailureReason.NOT_FOUND
+            429 -> DriveFailureReason.RATE_LIMIT_EXCEEDED
+            else -> DriveFailureReason.UNKNOWN
+        }
+    }
+
+    internal fun parseOAuthErrorReason(
+        responseText: String,
+        statusCode: Int,
+    ): DriveFailureReason {
+        val oauthError = runCatching {
+            json.decodeFromString(OAuthErrorResponse.serializer(), responseText).error
+        }.getOrNull()
+        val mapped = DriveFailureReason.fromGoogleReason(oauthError)
+        if (mapped != DriveFailureReason.UNKNOWN) {
+            return mapped
+        }
+        return when (statusCode) {
+            400, 401, 403 -> DriveFailureReason.AUTH_ERROR
+            429 -> DriveFailureReason.RATE_LIMIT_EXCEEDED
+            else -> DriveFailureReason.UNKNOWN
+        }
+    }
+
+    private fun formatSafeFailureMessage(
+        prefix: String,
+        statusCode: Int,
+        reason: DriveFailureReason,
+    ): String = if (reason != DriveFailureReason.UNKNOWN) {
+        "$prefix (HTTP $statusCode, reason=${reason.wireCode})"
+    } else {
+        "$prefix (HTTP $statusCode)"
     }
 
     @Serializable
@@ -198,6 +344,27 @@ class GoogleDriveTelemetryClient @Inject constructor(
     @Serializable
     private data class OAuthTokenResponse(
         @SerialName("access_token") val accessToken: String = "",
+    )
+
+    @Serializable
+    private data class OAuthErrorResponse(
+        val error: String? = null,
+    )
+
+    @Serializable
+    private data class DriveErrorEnvelope(
+        val error: DriveErrorBody? = null,
+    )
+
+    @Serializable
+    private data class DriveErrorBody(
+        val code: Int? = null,
+        val errors: List<DriveErrorDetail> = emptyList(),
+    )
+
+    @Serializable
+    private data class DriveErrorDetail(
+        val reason: String? = null,
     )
 
     @Serializable
@@ -216,6 +383,7 @@ class GoogleDriveTelemetryClient @Inject constructor(
     private class DriveHttpException(
         val statusCode: Int,
         override val message: String,
+        val reason: DriveFailureReason,
     ) : RuntimeException(message)
 
     companion object {
