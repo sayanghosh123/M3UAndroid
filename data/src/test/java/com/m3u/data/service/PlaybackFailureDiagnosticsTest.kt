@@ -187,6 +187,6 @@ class PlaybackFailureDiagnosticsTest {
         assertFalse(redacted.contains("eyJhbGciOiJIUzI1NiJ9"))
         assertTrue(redacted.contains("[REDACTED_URL]"))
         assertTrue(redacted.contains("[REDACTED_IP]"))
-        assertTrue(redacted.contains("Bearer [REDACTED]"))
+        assertTrue(redacted.contains("Authorization: [REDACTED]"))
     }
 }
