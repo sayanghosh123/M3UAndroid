@@ -15,6 +15,7 @@ import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -28,6 +29,7 @@ import com.m3u.core.foundation.architecture.preferences.mutablePreferenceOf
 import com.m3u.core.foundation.unit.DataUnit
 import com.m3u.core.foundation.util.basic.title
 import com.m3u.data.service.AppLogSnapshot
+import com.m3u.data.telemetry.DriveFailureReason
 import com.m3u.data.telemetry.TelemetryStatusSnapshot
 import com.m3u.i18n.R.string
 import com.m3u.smartphone.ui.business.setting.components.SwitchSharedPreference
@@ -71,6 +73,27 @@ internal fun LoggingFragment(
         string.feat_setting_telemetry_queue_pending,
         telemetryStatus.pendingCount
     )
+    val telemetryFailureGuidance = telemetryStatus.lastUploadError?.let { error ->
+        when (val reason = telemetryStatus.lastUploadErrorReason) {
+            DriveFailureReason.STORAGE_QUOTA_EXCEEDED ->
+                stringResource(string.feat_setting_telemetry_error_storage_quota)
+
+            DriveFailureReason.INSUFFICIENT_FILE_PERMISSIONS,
+            DriveFailureReason.FORBIDDEN,
+            DriveFailureReason.NOT_FOUND,
+            -> stringResource(string.feat_setting_telemetry_error_permissions, reason.wireCode)
+
+            DriveFailureReason.AUTH_ERROR ->
+                stringResource(string.feat_setting_telemetry_error_auth)
+
+            DriveFailureReason.RATE_LIMIT_EXCEEDED ->
+                stringResource(string.feat_setting_telemetry_error_rate_limit)
+
+            DriveFailureReason.UNKNOWN,
+            null,
+            -> stringResource(string.feat_setting_telemetry_error_generic, error)
+        }
+    }
 
     val logLevelLabel = when (logLevel) {
         LogLevel.WARN -> stringResource(string.feat_setting_logging_level_warn)
@@ -197,13 +220,20 @@ internal fun LoggingFragment(
         item {
             TextPreference(
                 title = stringResource(string.feat_setting_telemetry_service_account).title(),
-                content = telemetryStatus.lastUploadError?.let { error ->
-                    stringResource(string.feat_setting_telemetry_last_error, error)
-                } ?: serviceAccountSummary,
+                content = serviceAccountSummary,
                 trailing = stringResource(string.feat_setting_telemetry_service_account_import).title(),
                 icon = Icons.Rounded.Key,
                 onClick = onImportTelemetryKey
             )
+        }
+        if (telemetryFailureGuidance != null) {
+            item {
+                Preference(
+                    title = stringResource(string.feat_setting_telemetry_error_title).title(),
+                    content = telemetryFailureGuidance,
+                    icon = Icons.Rounded.Warning
+                )
+            }
         }
         if (telemetryStatus.serviceAccountEmail != null) {
             item {

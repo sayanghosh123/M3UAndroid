@@ -10,6 +10,7 @@ import com.m3u.core.foundation.architecture.preferences.PreferencesKeys
 import com.m3u.core.foundation.architecture.preferences.Settings
 import com.m3u.core.foundation.architecture.preferences.flowOf
 import com.m3u.data.telemetry.CredentialRedactor
+import com.m3u.data.telemetry.DiagnosticFilePolicy
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -262,6 +263,19 @@ class AppLogger @Inject constructor(
     }
 
     private fun createEmailAttachmentLocked(): Uri? {
+        val zipFile = createExportZipFileLocked() ?: return null
+        return FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.provider",
+            zipFile
+        )
+    }
+
+    internal fun createExportZipFile(): File? = synchronized(lock) {
+        createExportZipFileLocked()
+    }
+
+    private fun createExportZipFileLocked(): File? {
         val files = logFilesLocked()
         val telemetryFiles = telemetryQueueFilesLocked()
         if (files.isEmpty() && telemetryFiles.isEmpty()) return null
@@ -273,33 +287,13 @@ class AppLogger @Inject constructor(
             exportsDir,
             "m3uandroid-logs-${System.currentTimeMillis()}.zip"
         )
-        ZipOutputStream(FileOutputStream(zipFile)).use { zip ->
-            zip.putNextEntry(ZipEntry("summary.txt"))
-            zip.write(createSummary(files, telemetryFiles).toByteArray(Charsets.UTF_8))
-            zip.closeEntry()
-
-            files.forEach { file ->
-                zip.putNextEntry(ZipEntry(file.name))
-                file.inputStream().use { input ->
-                    input.copyTo(zip)
-                }
-                zip.closeEntry()
-            }
-
-            telemetryFiles.forEach { file ->
-                zip.putNextEntry(ZipEntry("telemetry_queue/${file.name}"))
-                file.inputStream().use { input ->
-                    input.copyTo(zip)
-                }
-                zip.closeEntry()
-            }
-        }
-
-        return FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.provider",
-            zipFile
+        writeRedactedDiagnosticZip(
+            zipFile = zipFile,
+            logFiles = files,
+            telemetryFiles = telemetryFiles,
+            summary = createSummary(files, telemetryFiles),
         )
+        return zipFile
     }
 
     private fun writeEntryLocked(
@@ -417,23 +411,14 @@ class AppLogger @Inject constructor(
 
     private fun logFilesLocked(): List<File> {
         return logsDir.listFiles()
-            ?.filter {
-                it.isFile &&
-                        it.extension.equals("log", ignoreCase = true) &&
-                        it.length() > 0L
-            }
+            ?.filter(DiagnosticFilePolicy::isAllowedLogFile)
             ?.sortedByDescending(File::lastModified)
             ?: emptyList()
     }
 
     private fun telemetryQueueFilesLocked(): List<File> {
         return telemetryQueueDir.listFiles()
-            ?.filter {
-                it.isFile &&
-                        it.extension.equals("json", ignoreCase = true) &&
-                        !it.name.equals("fingerprints.json", ignoreCase = true) &&
-                        it.length() > 0L
-            }
+            ?.filter(DiagnosticFilePolicy::isAllowedTelemetryBundleFile)
             ?.sortedByDescending(File::lastModified)
             ?: emptyList()
     }
@@ -462,6 +447,37 @@ class AppLogger @Inject constructor(
         private const val maxRingBufferEntries = 150
         private val timestampFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS Z")
         private val fileTimestampFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS")
+
+        internal fun writeRedactedDiagnosticZip(
+            zipFile: File,
+            logFiles: List<File>,
+            telemetryFiles: List<File>,
+            summary: String,
+        ) {
+            ZipOutputStream(FileOutputStream(zipFile)).use { zip ->
+                zip.putNextEntry(ZipEntry("summary.txt"))
+                zip.write(CredentialRedactor.redact(summary).toByteArray(Charsets.UTF_8))
+                zip.closeEntry()
+
+                logFiles
+                    .filter(DiagnosticFilePolicy::isAllowedLogFile)
+                    .forEach { file ->
+                        val redacted = CredentialRedactor.redact(file.readText(Charsets.UTF_8))
+                        zip.putNextEntry(ZipEntry(file.name))
+                        zip.write(redacted.toByteArray(Charsets.UTF_8))
+                        zip.closeEntry()
+                    }
+
+                telemetryFiles
+                    .filter(DiagnosticFilePolicy::isAllowedTelemetryBundleFile)
+                    .forEach { file ->
+                        val redacted = CredentialRedactor.redact(file.readText(Charsets.UTF_8))
+                        zip.putNextEntry(ZipEntry("telemetry_queue/${file.name}"))
+                        zip.write(redacted.toByteArray(Charsets.UTF_8))
+                        zip.closeEntry()
+                    }
+            }
+        }
     }
 }
 

@@ -46,6 +46,45 @@ class CredentialRedactorTest {
     }
 
     @Test
+    fun `redact scrubs inline headers cookie values xtream urls query tokens and arbitrary api tokens`() {
+        val raw = """
+            2026-12-11 10:00:00.000 +0000 ERROR/Http: Request failed Authorization: Bearer syntheticBearerToken_998877
+            2026-12-11 10:00:01.000 +0000 ERROR/Http: Headers Cookie: session_id=synthCookieVal1; csrf_tok=synthCsrfVal2
+            2026-12-11 10:00:02.000 +0000 ERROR/Http: Set-Cookie: auth_cookie=synthSetCookie99; HttpOnly
+            2026-12-11 10:00:03.000 +0000 ERROR/Http: X-Api-Key: synthHeaderKey_445566, X-Auth-Token: synthAuthHeader_112233
+            2026-12-11 10:00:04.000 +0000 ERROR/Xtream: https://portal.example.invalid:8080/player_api.php?username=xtreamUser42&password=xtreamPass99&api_key=synthQueryKey77
+            2026-12-11 10:00:05.000 +0000 ERROR/Xtream: https://portal.example.invalid/movie/xtreamMovieUser/xtreamMoviePass/555.mp4?token=synthStreamTok
+            2026-12-11 10:00:06.000 +0000 ERROR/OAuth: raw jwt eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJzeW50aGV0aWMifQ.synthSignaturePart12345
+            2026-12-11 10:00:07.000 +0000 ERROR/OAuth: google token ya29.a0SynthGoogleOAuthTokenValue12345 and sk-synthApiSecretKey9876543210
+        """.trimIndent()
+
+        val redacted = CredentialRedactor.redact(raw)
+
+        val forbidden = listOf(
+            "syntheticBearerToken_998877",
+            "synthCookieVal1",
+            "synthCsrfVal2",
+            "synthSetCookie99",
+            "synthHeaderKey_445566",
+            "synthAuthHeader_112233",
+            "portal.example.invalid",
+            "xtreamUser42",
+            "xtreamPass99",
+            "synthQueryKey77",
+            "xtreamMovieUser",
+            "xtreamMoviePass",
+            "synthStreamTok",
+            "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9",
+            "synthSignaturePart12345",
+            "ya29.a0SynthGoogleOAuthTokenValue12345",
+            "sk-synthApiSecretKey9876543210",
+        )
+        forbidden.forEach { secret ->
+            assertFalse(redacted.contains(secret), "Expected secret to be redacted: $secret\nOutput:\n$redacted")
+        }
+    }
+
+    @Test
     fun `fingerprint is deterministic and prefers com m3u frame`() {
         val trace = """
             java.lang.IllegalStateException: Boom

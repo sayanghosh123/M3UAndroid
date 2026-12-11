@@ -48,11 +48,7 @@ internal class TelemetryQueueStore(
     fun listPendingFiles(): List<File> = synchronized(lock) {
         if (!queueDir.exists()) return emptyList()
         return queueDir.listFiles()
-            ?.filter { file ->
-                file.isFile &&
-                    file.extension.equals("json", ignoreCase = true) &&
-                    file.name != FINGERPRINTS_FILE_NAME
-            }
+            ?.filter(DiagnosticFilePolicy::isAllowedTelemetryBundleFile)
             ?.sortedBy(File::getName)
             .orEmpty()
     }
@@ -111,11 +107,7 @@ internal class TelemetryQueueStore(
 
     private fun pruneQueueLocked() {
         val pending = queueDir.listFiles()
-            ?.filter { file ->
-                file.isFile &&
-                    file.extension.equals("json", ignoreCase = true) &&
-                    file.name != FINGERPRINTS_FILE_NAME
-            }
+            ?.filter(DiagnosticFilePolicy::isAllowedTelemetryBundleFile)
             ?.sortedBy(File::getName)
             .orEmpty()
         val excess = pending.size - maxQueuedBundles

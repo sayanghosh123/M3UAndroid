@@ -161,6 +161,8 @@ class TelemetryCoordinator @Inject constructor(
         runCatching {
             val parsed = credentialStore.importServiceAccountJson(rawJson)
             refreshStatusLocked()
+            // Retry any stranded diagnostic bundles now that credentials were updated.
+            scheduleUploadIfConfigured(expedite = true, force = false)
             parsed.clientEmail
         }
     }
@@ -171,6 +173,8 @@ class TelemetryCoordinator @Inject constructor(
     }
 
     suspend fun triggerUploadNow() = withContext(ioDispatcher) {
+        credentialStore.clearUploadError()
+        refreshStatusLocked()
         scheduleUploadIfConfigured(expedite = true, force = true)
     }
 
@@ -293,6 +297,7 @@ class TelemetryCoordinator @Inject constructor(
             serviceAccountEmail = credentialStore.serviceAccountEmail(),
             lastUploadAtEpochMs = credentialStore.lastUploadAtEpochMs(),
             lastUploadError = credentialStore.lastUploadError(),
+            lastUploadErrorReason = credentialStore.lastUploadErrorReason(),
         )
     }
 

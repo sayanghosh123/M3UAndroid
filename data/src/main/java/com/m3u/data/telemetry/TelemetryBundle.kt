@@ -77,6 +77,7 @@ data class TelemetryStatusSnapshot(
     val serviceAccountEmail: String? = null,
     val lastUploadAtEpochMs: Long? = null,
     val lastUploadError: String? = null,
+    val lastUploadErrorReason: DriveFailureReason? = null,
 )
 
 enum class TelemetryEventType(val wireName: String) {

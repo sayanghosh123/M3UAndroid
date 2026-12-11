@@ -345,6 +345,12 @@
     <string name="feat_setting_telemetry_last_upload">Last upload: %1$s</string>
     <string name="feat_setting_telemetry_last_upload_never">Last upload: never</string>
     <string name="feat_setting_telemetry_last_error">Last upload error: %1$s</string>
+    <string name="feat_setting_telemetry_error_title">Google Drive upload needs attention</string>
+    <string name="feat_setting_telemetry_error_storage_quota">Google Drive rejected the upload (storageQuotaExceeded). Service accounts have no personal My Drive storage quota; target a Shared Drive folder or use Send logs above to share the diagnostic ZIP manually. Queued bundles are kept on this device.</string>
+    <string name="feat_setting_telemetry_error_permissions">Google Drive rejected the upload (%1$s). Check that the folder ID is valid and the service account has Editor access, then tap Upload queued now. Queued bundles are kept on this device and can be exported anytime via Send logs above.</string>
+    <string name="feat_setting_telemetry_error_auth">Google Drive authentication failed (authError). Re-import a valid service account JSON key to retry queued bundles, or use Send logs above to export the diagnostic ZIP manually.</string>
+    <string name="feat_setting_telemetry_error_rate_limit">Google Drive temporarily rate-limited uploads (rateLimitExceeded). Queued bundles are kept on this device and will retry automatically, or use Send logs above to export them manually.</string>
+    <string name="feat_setting_telemetry_error_generic">%1$s. Queued bundles are kept on this device; use Send logs above to export the diagnostic ZIP manually.</string>
     <string name="feat_setting_telemetry_upload_now">Upload queued now</string>
     <string name="feat_setting_telemetry_send_test">Capture test diagnostic</string>
     <string name="feat_setting_telemetry_import_success">Imported service account %1$s</string>

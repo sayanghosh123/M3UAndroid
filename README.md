@@ -354,6 +354,12 @@ If you need more detail, raise it to **Info**, **Debug**, or **Verbose**, reprod
 The logs are kept in the app's private/app-specific storage and rotate automatically.
 In normal use, you do **not** need to browse Android folders manually; the in-app **Logging** screen is the intended way to review the saved log count and share the bundle.
 
+**Manual ZIP-sharing fallback & privacy:**
+
+- **Send logs** packages both rolling logs and any pending local diagnostic telemetry bundles into a single credential-redacted ZIP file.
+- If optional automatic Google Drive telemetry upload is unavailable or rejected (for example, HTTP 403 `storageQuotaExceeded` when a service account targets a personal My Drive folder rather than a Shared Drive, or `insufficientFilePermissions`), pending bundles remain safely queued on the device and can always be exported via **Send logs**.
+- Diagnostic logs and telemetry exports automatically scrub IPTV server hosts, IPv4 addresses, Xtream credentials, query tokens, and HTTP `Authorization`/`Cookie`/API-key headers, and strictly exclude raw `.hprof` heap dumps.
+
 ## Extensions
 
 - [Extension documentation (English)](docs/extensions/README.md)
