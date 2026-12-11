@@ -17,6 +17,7 @@
     <string name="data_worker_subscription_content_completed">Completed (+%d)</string>
     <string name="data_worker_subscription_content_channel_progress">%d channels have been downloaded</string>
     <string name="data_worker_subscription_content_programme_progress">%d programmes have been downloaded</string>
+    <string name="data_worker_subscription_error_empty_refresh">Refresh returned no channels. Existing channels were preserved.</string>
     <string name="data_worker_programme_reminder_notification_channel_name">Programme reminders</string>
     <string name="data_worker_programme_reminder_notification_channel_description">Notifies you about upcoming programmes</string>
 </resources>

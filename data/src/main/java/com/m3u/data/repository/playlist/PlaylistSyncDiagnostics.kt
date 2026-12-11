@@ -2,6 +2,15 @@ package com.m3u.data.repository.playlist
 
 import android.util.Log
 import com.m3u.data.telemetry.CredentialRedactor
+import java.io.IOException
+
+class EmptyPlaylistRefreshException(
+    val source: String,
+    val preservedChannelCount: Int,
+    val httpStatuses: List<Int> = emptyList(),
+    val affectedPlaylistTypes: List<String> = emptyList(),
+    message: String,
+) : IOException(message)
 
 internal data class PlaylistSyncSummary(
     val source: String,

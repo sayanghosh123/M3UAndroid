@@ -14,6 +14,8 @@ import com.m3u.data.database.model.ChannelMetadataBase
 import com.m3u.data.database.model.ExtensionChannelMetadataOverlay
 import com.m3u.data.database.model.SportsChannelCandidate
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import java.util.Locale
 
 @Dao
 interface ChannelDao {
@@ -197,38 +199,22 @@ interface ChannelDao {
         JOIN playlists AS pl ON pl.url = s.playlist_url
         WHERE s.hidden = 0
           AND s.kind = 0
-          AND (
-              LOWER(s.`group`) LIKE '%sport%'
-              OR LOWER(s.`group`) LIKE '%football%'
-              OR LOWER(s.`group`) LIKE '%soccer%'
-              OR LOWER(s.`group`) LIKE '%epl%'
-              OR LOWER(s.`group`) LIKE '%premier%'
-              OR LOWER(s.`group`) LIKE '%champions%'
-              OR LOWER(s.`group`) LIKE '%uefa%'
-              OR LOWER(s.`group`) LIKE '%laliga%'
-              OR LOWER(s.`group`) LIKE '%la liga%'
-              OR LOWER(s.`group`) LIKE '%serie a%'
-              OR LOWER(s.`group`) LIKE '%bundesliga%'
-              OR LOWER(s.`group`) LIKE '%ligue%'
-              OR LOWER(s.`group`) LIKE '%ppv%'
-              OR LOWER(s.`group`) LIKE '%match%'
-              OR LOWER(s.`group`) LIKE '%bein%'
-              OR LOWER(s.`group`) LIKE '%dazn%'
-              OR LOWER(s.`group`) LIKE '%espn%'
-              OR LOWER(s.`group`) LIKE '%sky%'
-              OR LOWER(s.`group`) LIKE '%f1%'
-              OR LOWER(s.`group`) LIKE '%ufc%'
-              OR LOWER(s.`group`) LIKE '%nba%'
-              OR LOWER(s.`group`) LIKE '%nfl%'
-              OR LOWER(s.`group`) LIKE '%tennis%'
-              OR LOWER(s.`group`) LIKE '%cricket%'
-              OR LOWER(s.title) LIKE '% vs %'
-              OR LOWER(s.title) LIKE '% v %'
-          )
         ORDER BY s.`group` ASC, s.title ASC
         """
     )
-    fun observeSportsChannelCandidates(): Flow<List<SportsChannelCandidate>>
+    fun observeVisibleLiveChannelCandidates(): Flow<List<SportsChannelCandidate>>
+
+    // Filter sports keywords in Kotlin to avoid catastrophic ANTLR backtracking in Room KSP
+    // when chaining 26 OR LIKE predicates inside a single @Query.
+    fun observeSportsChannelCandidates(): Flow<List<SportsChannelCandidate>> =
+        observeVisibleLiveChannelCandidates().map { candidates ->
+            candidates.filter { candidate ->
+                val groupLower = candidate.channelGroup.lowercase(Locale.ROOT)
+                val titleLower = candidate.channelTitle.lowercase(Locale.ROOT)
+                SPORTS_GROUP_KEYWORDS.any { keyword -> groupLower.contains(keyword) } ||
+                    SPORTS_TITLE_KEYWORDS.any { keyword -> titleLower.contains(keyword) }
+            }
+        }
 
     @Query(
         """
@@ -600,3 +586,35 @@ interface ChannelDao {
     )
     fun pagingAll(query: String): PagingSource<Int, Channel>
 }
+
+private val SPORTS_GROUP_KEYWORDS = listOf(
+    "sport",
+    "football",
+    "soccer",
+    "epl",
+    "premier",
+    "champions",
+    "uefa",
+    "laliga",
+    "la liga",
+    "serie a",
+    "bundesliga",
+    "ligue",
+    "ppv",
+    "match",
+    "bein",
+    "dazn",
+    "espn",
+    "sky",
+    "f1",
+    "ufc",
+    "nba",
+    "nfl",
+    "tennis",
+    "cricket",
+)
+
+private val SPORTS_TITLE_KEYWORDS = listOf(
+    " vs ",
+    " v ",
+)

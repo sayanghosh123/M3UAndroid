@@ -300,18 +300,34 @@ internal class PlaylistRepositoryImpl @Inject constructor(
             )
             throw error
         }
-        recordSyncTelemetry(
-            summary = PlaylistSyncSummary(
-                source = "m3u",
-                httpStatuses = httpStatuses,
-                liveCount = liveCount,
-                movieCount = movieCount,
-                seriesCount = seriesCount,
-                elapsedMs = (System.nanoTime() - startedAtNs) / 1_000_000L,
-                targetUrl = sourceUrl,
-            )
+        val syncSummary = PlaylistSyncSummary(
+            source = "m3u",
+            httpStatuses = httpStatuses,
+            liveCount = liveCount,
+            movieCount = movieCount,
+            seriesCount = seriesCount,
+            elapsedMs = (System.nanoTime() - startedAtNs) / 1_000_000L,
+            targetUrl = sourceUrl,
         )
         try {
+            if (staging.recordCount == 0) {
+                val existingChannelCount = existingPlaylistUrls.sumOf { playlistUrl ->
+                    channelDao.getCountByPlaylistUrl(playlistUrl)
+                }
+                if (existingChannelCount > 0) {
+                    val error = EmptyPlaylistRefreshException(
+                        source = "m3u",
+                        preservedChannelCount = existingChannelCount,
+                        httpStatuses = httpStatuses.toList(),
+                        message = CredentialRedactor.redact(
+                            "Refusing empty M3U refresh for url=$sourceUrl; preserved $existingChannelCount existing channels (http=$httpStatuses)"
+                        ),
+                    )
+                    recordSyncTelemetry(summary = syncSummary, throwable = error)
+                    throw error
+                }
+            }
+            recordSyncTelemetry(summary = syncSummary)
             val playlistStrategy = settings[PreferencesKeys.PLAYLIST_STRATEGY]
             val commitDatabase: suspend () -> Unit = {
                 database.withTransaction {
@@ -543,18 +559,71 @@ internal class PlaylistRepositoryImpl @Inject constructor(
                 )
                 throw error
             }
-            recordSyncTelemetry(
-                summary = PlaylistSyncSummary(
-                    source = "xtream",
-                    httpStatuses = xtreamParser.drainHttpStatusHistory(),
-                    liveCount = liveCount,
-                    movieCount = movieCount,
-                    seriesCount = seriesCount,
-                    elapsedMs = (System.nanoTime() - startedAtNs) / 1_000_000L,
-                    targetUrl = basicUrl,
-                )
+            val httpStatuses = xtreamParser.drainHttpStatusHistory()
+            val syncSummary = PlaylistSyncSummary(
+                source = "xtream",
+                httpStatuses = httpStatuses,
+                liveCount = liveCount,
+                movieCount = movieCount,
+                seriesCount = seriesCount,
+                elapsedMs = (System.nanoTime() - startedAtNs) / 1_000_000L,
+                targetUrl = basicUrl,
+            )
+            val stagedCountByPlaylistUrl = mapOf(
+                livePlaylistUrl to liveCount,
+                vodPlaylistUrl to movieCount,
+                seriesPlaylistUrl to seriesCount,
+            )
+            val playlistTypeByUrl = mapOf(
+                livePlaylistUrl to DataSource.Xtream.TYPE_LIVE,
+                vodPlaylistUrl to DataSource.Xtream.TYPE_VOD,
+                seriesPlaylistUrl to DataSource.Xtream.TYPE_SERIES,
             )
             try {
+                val existingCountByPlaylistUrl = requiredPlaylistUrls.associateWith { playlistUrl ->
+                    channelDao.getCountByPlaylistUrl(playlistUrl)
+                }
+                val suspiciousEmptyPlaylistUrls = requiredPlaylistUrls.filter { playlistUrl ->
+                    val existingCount = existingCountByPlaylistUrl[playlistUrl] ?: 0
+                    val stagedCount = stagedCountByPlaylistUrl[playlistUrl] ?: 0
+                    existingCount > 0 && stagedCount == 0
+                }
+                if (suspiciousEmptyPlaylistUrls.isNotEmpty()) {
+                    val preservedCount = suspiciousEmptyPlaylistUrls.sumOf { playlistUrl ->
+                        existingCountByPlaylistUrl[playlistUrl] ?: 0
+                    }
+                    val affectedTypes = suspiciousEmptyPlaylistUrls.mapNotNull { playlistUrl ->
+                        playlistTypeByUrl[playlistUrl]
+                    }
+                    val error = EmptyPlaylistRefreshException(
+                        source = "xtream",
+                        preservedChannelCount = preservedCount,
+                        httpStatuses = httpStatuses,
+                        affectedPlaylistTypes = affectedTypes,
+                        message = CredentialRedactor.redact(
+                            "Refusing empty Xtream refresh (types=${affectedTypes.joinToString(",")}) for url=$basicUrl; preserved $preservedCount existing channels (http=$httpStatuses)"
+                        ),
+                    )
+                    recordSyncTelemetry(summary = syncSummary, throwable = error)
+                    throw error
+                }
+                if (staging.recordCount == 0 && httpStatuses.any { status -> status !in 200..299 }) {
+                    val affectedTypes = requiredPlaylistUrls.mapNotNull { playlistUrl ->
+                        playlistTypeByUrl[playlistUrl]
+                    }
+                    val error = EmptyPlaylistRefreshException(
+                        source = "xtream",
+                        preservedChannelCount = 0,
+                        httpStatuses = httpStatuses,
+                        affectedPlaylistTypes = affectedTypes,
+                        message = CredentialRedactor.redact(
+                            "Xtream sync returned 0 items with HTTP error statuses=$httpStatuses for url=$basicUrl"
+                        ),
+                    )
+                    recordSyncTelemetry(summary = syncSummary, throwable = error)
+                    throw error
+                }
+                recordSyncTelemetry(summary = syncSummary)
                 val playlistStrategy = settings[PreferencesKeys.PLAYLIST_STRATEGY]
                 database.withTransaction {
                     val favOrHiddenRelationIdsByPlaylistUrl: Map<String, Set<String>> =
