@@ -116,10 +116,26 @@ class PlaylistViewModel @Inject constructor(
 ) : ViewModel() {
     private val timber = Timber.tag("PlaylistViewModel")
 
+    private val seriesSelectionController = PlaylistSeriesSelectionController(
+        savedStateHandle = savedStateHandle,
+        getChannel = channelRepository::get,
+        getPlaylist = playlistRepository::get,
+        onMessage = messager::emit,
+    )
+
     private val routePlaylistUrl: StateFlow<String> = savedStateHandle
         .getStateFlow(PlaylistNavigation.TYPE_URL, "")
 
     private val playlistUrlOverride = MutableStateFlow<PlaylistUrlOverride?>(null)
+
+    init {
+        viewModelScope.launch {
+            val result = seriesSelectionController.restoreIfNeeded()
+            if (result is SeriesSelectionResult.OpenSeries || result is SeriesSelectionResult.PlayChannel) {
+                playlistUrlOverride.value = null
+            }
+        }
+    }
 
     val playlistUrl: StateFlow<String> = combine(
         routePlaylistUrl,
@@ -405,6 +421,7 @@ class PlaylistViewModel @Inject constructor(
             }
             val targetPlaylist = siblings.firstOrNull { it.type == targetType }
             if (targetPlaylist != null && targetPlaylist.url != playlistUrl.value) {
+                dismissSeries()
                 playlistUrlOverride.value = PlaylistUrlOverride(
                     forRouteUrl = routePlaylistUrl.value,
                     selectedUrl = targetPlaylist.url,
@@ -615,16 +632,22 @@ class PlaylistViewModel @Inject constructor(
         onPlayMediaCommand: (MediaCommand) -> Unit
     ) {
         viewModelScope.launch {
-            val channel = channelRepository.get(channelId) ?: return@launch
-            val playlist = playlistRepository.get(channel.playlistUrl)
-            savedStateHandle[PlaylistNavigation.TYPE_URL] = channel.playlistUrl
-
-            if (playlist?.isSeries == false) {
-                onPlayMediaCommand(MediaCommand.Common(channel.id))
-            } else {
-                series.value = channel
+            val result = seriesSelectionController.setup(
+                channelId = channelId,
+                onPlayMediaCommand = onPlayMediaCommand,
+            )
+            if (result is SeriesSelectionResult.OpenSeries || result is SeriesSelectionResult.PlayChannel) {
+                playlistUrlOverride.value = null
             }
         }
+    }
+
+    fun selectSeries(channel: Channel) {
+        seriesSelectionController.selectSeries(channel)
+    }
+
+    fun dismissSeries() {
+        seriesSelectionController.dismissSeries()
     }
 
     suspend fun reloadThumbnail(channelUrl: String): Uri? {
@@ -635,7 +658,7 @@ class PlaylistViewModel @Inject constructor(
         return playerManager.syncThumbnail(channelUrl)
     }
 
-    val series = MutableStateFlow<Channel?>(null)
+    val series: MutableStateFlow<Channel?> = seriesSelectionController.series
     val seriesReplay = MutableStateFlow(0)
 
     val episodes: StateFlow<Resource<List<XtreamEpisodeInfo>>> = series

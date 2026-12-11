@@ -32,4 +32,6 @@ dependencies {
     ksp(libs.androidx.hilt.compiler)
 
     implementation(libs.androidx.work.runtime.ktx)
+
+    testImplementation(kotlin("test-junit"))
 }

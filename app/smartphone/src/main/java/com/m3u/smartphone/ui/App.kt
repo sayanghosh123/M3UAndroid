@@ -1,6 +1,5 @@
 package com.m3u.smartphone.ui
 
-import com.m3u.business.playlist.navigateToPlaylist
 import android.app.ActivityOptions
 import android.content.Intent
 import android.os.Build
@@ -65,6 +64,7 @@ import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -86,6 +86,8 @@ import androidx.navigation.navOptions
 import androidx.paging.PagingData
 import com.m3u.business.playlist.configuration.PlaylistConfigurationNavigation
 import com.m3u.business.playlist.ChannelWithProgramme
+import com.m3u.business.playlist.navigateToPlaylistSeries
+import com.m3u.business.playlist.shouldOpenSeriesEpisodes
 import com.m3u.core.foundation.architecture.preferences.PreferencesKeys
 import com.m3u.core.foundation.architecture.preferences.ThemeStyle
 import com.m3u.core.foundation.architecture.preferences.preferenceOf
@@ -171,6 +173,11 @@ private fun AppImpl(
     val coroutineScope = rememberCoroutineScope()
     val searchBarState = rememberSearchBarState()
     val textFieldState = rememberTextFieldState()
+    var searchReturnStateName by rememberSaveable {
+        mutableStateOf(SearchSeriesReturnState.IDLE.name)
+    }
+    var searchReturnOriginEntryId by rememberSaveable { mutableStateOf<String?>(null) }
+    var searchReturnSeriesEntryId by rememberSaveable { mutableStateOf<String?>(null) }
     val navigationBackdrop = rememberLayerBackdrop()
     var nestedDetailVisible by remember { mutableStateOf(false) }
     val onNestedDetailVisibilityChanged = remember {
@@ -266,12 +273,57 @@ private fun AppImpl(
         snapshotFlow { textFieldState.text.toString() }.collect(onSearchQuery)
     }
 
+    LaunchedEffect(entry?.id, entry?.destination?.route) {
+        val currentState = SearchSeriesReturnState.valueOf(searchReturnStateName)
+        val transition = reduceSearchSeriesReturnState(
+            currentState = currentState,
+            currentRoute = entry?.destination?.route,
+            hasSearchQuery = textFieldState.text.isNotBlank(),
+            currentEntryId = entry?.id,
+            originEntryId = searchReturnOriginEntryId,
+            seriesEntryId = searchReturnSeriesEntryId,
+        )
+        searchReturnStateName = transition.nextState.name
+        when (transition.nextState) {
+            SearchSeriesReturnState.ON_SERIES_ROUTE -> {
+                if (currentState == SearchSeriesReturnState.PENDING_SERIES_ROUTE) {
+                    searchReturnSeriesEntryId = entry?.id
+                }
+            }
+
+            SearchSeriesReturnState.IDLE -> {
+                searchReturnOriginEntryId = null
+                searchReturnSeriesEntryId = null
+            }
+
+            SearchSeriesReturnState.PENDING_SERIES_ROUTE -> Unit
+        }
+        if (transition.shouldRestoreSearch) {
+            searchBarState.animateToExpanded()
+        }
+    }
+
+    val resetSearchReturnTracking = {
+        searchReturnStateName = SearchSeriesReturnState.IDLE.name
+        searchReturnOriginEntryId = null
+        searchReturnSeriesEntryId = null
+    }
     val navigateToDestination = { destination: Destination ->
+        resetSearchReturnTracking()
         navController.navigate(destination.name, navOptions {
             popUpTo(destination.name) {
                 inclusive = true
             }
         })
+    }
+    val navigateToSearchSeries: (Int) -> Unit = { channelId ->
+        searchReturnOriginEntryId = entry?.id
+        searchReturnSeriesEntryId = null
+        searchReturnStateName = SearchSeriesReturnState.PENDING_SERIES_ROUTE.name
+        coroutineScope.launch {
+            searchBarState.animateToCollapsed()
+            navController.navigateToPlaylistSeries(channelId)
+        }
     }
     val navigateToChannel: () -> Unit = {
         if (!zappingMode || !PlayerActivity.isInPipMode) {
@@ -291,6 +343,7 @@ private fun AppImpl(
                 textFieldState = arguments.textFieldState,
                 navigateToDestination = arguments.navigateToDestination,
                 navigateToChannel = arguments.navigateToChannel,
+                navigateToSearchSeries = arguments.navigateToSearchSeries,
                 contentPadding = arguments.contentPadding,
                 showBottomEdgeBlur = arguments.showBottomEdgeBlur,
                 showContextualTopBar = arguments.showContextualTopBar,
@@ -304,8 +357,12 @@ private fun AppImpl(
         channels = channels,
         searchBarState = searchBarState,
         textFieldState = textFieldState,
-        navigateToDestination = { navController.navigate(it.name) },
+        navigateToDestination = {
+            resetSearchReturnTracking()
+            navController.navigate(it.name)
+        },
         navigateToChannel = navigateToChannel,
+        navigateToSearchSeries = navigateToSearchSeries,
         contentPadding = contentInsets.contentPadding,
         showBottomEdgeBlur = shouldShowBottomEdgeBlur(navigationMode),
         showContextualTopBar = shouldShowContextualTopBar(
@@ -459,6 +516,7 @@ private class AppContentArguments(
     val textFieldState: TextFieldState,
     val navigateToDestination: (Destination) -> Unit,
     val navigateToChannel: () -> Unit,
+    val navigateToSearchSeries: (Int) -> Unit,
     val contentPadding: PaddingValues,
     val showBottomEdgeBlur: Boolean,
     val showContextualTopBar: Boolean,
@@ -474,6 +532,7 @@ private fun AppContent(
     textFieldState: TextFieldState,
     navigateToDestination: (Destination) -> Unit,
     navigateToChannel: () -> Unit,
+    navigateToSearchSeries: (Int) -> Unit,
     contentPadding: PaddingValues,
     showBottomEdgeBlur: Boolean,
     showContextualTopBar: Boolean,
@@ -581,12 +640,13 @@ private fun AppContent(
                     recently = false,
                     isVodOrSeriesPlaylist = false,
                     onClick = { channel ->
-                        coroutineScope.launch {
-                            if (channel.playlistUrl.contains("type=series", ignoreCase = true)) {
-                                searchBarState.animateToCollapsed()
-                                navController.navigateToPlaylist(channel.playlistUrl)
-                            } else if (helper.play(MediaCommand.Common(channel.id))) {
-                                navigateToChannel()
+                        if (channel.shouldOpenSeriesEpisodes()) {
+                            navigateToSearchSeries(channel.id)
+                        } else {
+                            coroutineScope.launch {
+                                if (helper.play(MediaCommand.Common(channel.id))) {
+                                    navigateToChannel()
+                                }
                             }
                         }
                     },

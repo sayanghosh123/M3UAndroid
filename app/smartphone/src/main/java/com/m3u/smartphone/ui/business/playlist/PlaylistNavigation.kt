@@ -32,4 +32,22 @@ fun NavGraphBuilder.playlistScreen(
             contentPadding = contentPadding
         )
     }
+    composable(
+        route = PlaylistNavigation.PLAYLIST_SERIES_ROUTE,
+        arguments = listOf(
+            navArgument(PlaylistNavigation.TYPE_CHANNEL_ID) {
+                type = NavType.IntType
+                defaultValue = PlaylistNavigation.INVALID_CHANNEL_ID
+            }
+        ),
+        enterTransition = { slideInVertically { it } },
+        exitTransition = { fadeOut() },
+        popEnterTransition = { fadeIn() },
+        popExitTransition = { slideOutVertically { it } }
+    ) {
+        PlaylistRoute(
+            navigateToChannel = navigateToChannel,
+            contentPadding = contentPadding
+        )
+    }
 }
