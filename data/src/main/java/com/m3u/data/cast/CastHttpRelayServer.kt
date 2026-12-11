@@ -1,6 +1,9 @@
 package com.m3u.data.cast
 
 import com.m3u.data.api.OkhttpClient
+import com.m3u.data.service.PlaybackFailureClassifier
+import com.m3u.data.service.PlaybackFailureCounter
+import com.m3u.data.service.PlaybackFailureSource
 import com.m3u.data.service.internal.PlaybackResilience
 import com.m3u.data.tv.Utils
 import io.ktor.http.ContentType
@@ -46,14 +49,19 @@ class CastHttpRelayServer internal constructor(
     baseOkHttpClient: OkHttpClient,
     private val hostAddressProvider: () -> String?,
     private val defaultUserAgent: String = PlaybackResilience.DEFAULT_USER_AGENT,
+    private val failureCounter: PlaybackFailureCounter = PlaybackFailureCounter(),
+    connectTimeoutSeconds: Long = 15L,
+    readTimeoutSeconds: Long = 30L,
 ) {
     @Inject
     constructor(
         @OkhttpClient(false) okHttpClient: OkHttpClient,
+        failureCounter: PlaybackFailureCounter,
     ) : this(
         baseOkHttpClient = okHttpClient,
         hostAddressProvider = { Utils.getLocalHostAddress() },
         defaultUserAgent = PlaybackResilience.DEFAULT_USER_AGENT,
+        failureCounter = failureCounter,
     )
 
     internal data class RelaySession(
@@ -70,8 +78,8 @@ class CastHttpRelayServer internal constructor(
     private val relayClient: OkHttpClient = baseOkHttpClient.newBuilder()
         .followRedirects(true)
         .followSslRedirects(true)
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
+        .connectTimeout(connectTimeoutSeconds, TimeUnit.SECONDS)
+        .readTimeout(readTimeoutSeconds, TimeUnit.SECONDS)
         .build()
 
     @Volatile
@@ -227,7 +235,13 @@ class CastHttpRelayServer internal constructor(
                 relayClient.newCall(requestBuilder.build()).execute()
             }
         } catch (exception: Exception) {
-            timber.w(exception, "Cast relay upstream request failed")
+            val classified = failureCounter.record(
+                PlaybackFailureClassifier.classifyThrowable(
+                    source = PlaybackFailureSource.CAST_RELAY,
+                    throwable = exception,
+                )
+            )
+            timber.w("Cast relay upstream request failed: %s", classified.sanitizedSummary)
             call.respond(HttpStatusCode.BadGateway, "Upstream stream request failed")
             return
         }
@@ -243,6 +257,15 @@ class CastHttpRelayServer internal constructor(
             )
 
             if (isHead) {
+                if (!response.isSuccessful) {
+                    val classified = failureCounter.record(
+                        PlaybackFailureClassifier.classifyHttpStatus(
+                            source = PlaybackFailureSource.CAST_RELAY,
+                            statusCode = response.code,
+                        )
+                    )
+                    timber.w("Cast relay upstream HEAD failed: %s", classified.sanitizedSummary)
+                }
                 contentTypeHeader?.let { call.response.header(HttpHeaders.ContentType, it) }
                 response.header("Accept-Ranges")?.let { call.response.header(HttpHeaders.AcceptRanges, it) }
                 response.header("Content-Length")?.let { call.response.header(HttpHeaders.ContentLength, it) }
@@ -252,12 +275,31 @@ class CastHttpRelayServer internal constructor(
             }
 
             if (!response.isSuccessful) {
+                val classified = failureCounter.record(
+                    PlaybackFailureClassifier.classifyHttpStatus(
+                        source = PlaybackFailureSource.CAST_RELAY,
+                        statusCode = response.code,
+                    )
+                )
+                timber.w("Cast relay upstream returned non-2xx: %s", classified.sanitizedSummary)
                 call.respond(statusCode, "Upstream returned ${response.code}")
                 return
             }
 
             if (isHlsManifest) {
-                val manifestText = withContext(Dispatchers.IO) { response.body.string() }
+                val manifestText = try {
+                    withContext(Dispatchers.IO) { response.body.string() }
+                } catch (exception: Exception) {
+                    val classified = failureCounter.record(
+                        PlaybackFailureClassifier.classifyThrowable(
+                            source = PlaybackFailureSource.CAST_RELAY,
+                            throwable = exception,
+                        )
+                    )
+                    timber.w("Cast relay failed reading HLS manifest: %s", classified.sanitizedSummary)
+                    call.respond(HttpStatusCode.BadGateway, "Upstream manifest read failed")
+                    return
+                }
                 val baseHostHeader = call.request.header(HttpHeaders.Host)
                 val relayPrefix = if (!baseHostHeader.isNullOrBlank()) {
                     "http://$baseHostHeader/cast/${session.token}/asset?u="
@@ -290,16 +332,27 @@ class CastHttpRelayServer internal constructor(
                 contentType = parsedContentType,
                 status = statusCode,
             ) {
-                withContext(Dispatchers.IO) {
-                    response.body.byteStream().use { input ->
-                        val buffer = ByteArray(16 * 1024)
-                        while (true) {
-                            val read = input.read(buffer)
-                            if (read <= 0) break
-                            write(buffer, 0, read)
+                try {
+                    withContext(Dispatchers.IO) {
+                        response.body.byteStream().use { input ->
+                            val buffer = ByteArray(16 * 1024)
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read <= 0) break
+                                write(buffer, 0, read)
+                            }
+                            flush()
                         }
-                        flush()
                     }
+                } catch (exception: Exception) {
+                    val classified = failureCounter.record(
+                        PlaybackFailureClassifier.classifyThrowable(
+                            source = PlaybackFailureSource.CAST_RELAY,
+                            throwable = exception,
+                        )
+                    )
+                    timber.w("Cast relay stream interrupted: %s", classified.sanitizedSummary)
+                    throw exception
                 }
             }
         }

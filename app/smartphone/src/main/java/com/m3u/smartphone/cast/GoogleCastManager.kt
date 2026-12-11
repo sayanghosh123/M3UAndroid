@@ -16,6 +16,9 @@ import com.m3u.data.database.model.Channel
 import com.m3u.data.database.model.Playlist
 import com.m3u.data.database.model.isSeries
 import com.m3u.data.database.model.isVod
+import com.m3u.data.service.PlaybackFailureClassifier
+import com.m3u.data.service.PlaybackFailureCounter
+import com.m3u.data.service.PlaybackFailureSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -39,6 +42,7 @@ data class GoogleCastSessionState(
 class GoogleCastManager @Inject constructor(
     private val castStreamResolver: CastStreamResolver,
     private val castHttpRelayServer: CastHttpRelayServer,
+    private val failureCounter: PlaybackFailureCounter,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -134,8 +138,17 @@ class GoogleCastManager @Inject constructor(
 
         val plan = castStreamResolver.resolveForCast(channel, playlist)
             .getOrElse { error ->
-                Timber.e(error, "Failed to resolve Cast stream for channel=${channel.id}")
-                onFailure(error.localizedMessage)
+                val classified = failureCounter.record(
+                    PlaybackFailureClassifier.classifyThrowable(
+                        source = PlaybackFailureSource.CAST_PROBE,
+                        throwable = error,
+                    )
+                )
+                Timber.e("Failed to resolve Cast stream for channel=%s: %s", channel.id, classified.sanitizedSummary)
+                val sanitizedReason = error.localizedMessage
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let(PlaybackFailureClassifier::redactStreamDiagnostics)
+                onFailure(sanitizedReason)
                 return false
             }
 
@@ -152,12 +165,18 @@ class GoogleCastManager @Inject constructor(
                     if (result.status.isSuccess) {
                         onSuccess(activeSession.castDevice?.friendlyName)
                     } else {
-                        Timber.e(
-                            "Google Cast load failed with status code %s: %s",
-                            result.status.statusCode,
-                            result.status.statusMessage
+                        val sanitizedReason = result.status.statusMessage
+                            ?.takeIf { it.isNotBlank() }
+                            ?.let(PlaybackFailureClassifier::redactStreamDiagnostics)
+                        val classified = failureCounter.record(
+                            PlaybackFailureClassifier.classifyHttpStatus(
+                                source = PlaybackFailureSource.CAST_RECEIVER,
+                                statusCode = result.status.statusCode,
+                                detail = sanitizedReason,
+                            )
                         )
-                        onFailure(result.status.statusMessage)
+                        Timber.e("Google Cast receiver load failed: %s", classified.sanitizedSummary)
+                        onFailure(sanitizedReason)
                     }
                 }
         }
