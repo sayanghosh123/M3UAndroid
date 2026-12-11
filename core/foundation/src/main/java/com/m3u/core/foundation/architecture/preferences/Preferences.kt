@@ -223,6 +223,7 @@ private val PREFERENCES: Map<Preferences.Key<*>, Any> = buildMap {
     put(PreferencesKeys.PLAYER_PANEL, true)
     put(PreferencesKeys.COMPACT_DIMENSION, false)
     put(PreferencesKeys.EXTERNAL_EXTENSIONS, false)
+    put(PreferencesKeys.VOD_PLAYLIST_VIEW_MODE, VodPlaylistViewMode.POSTERS.storageValue)
 }
 
 suspend fun Settings.applyDefaultValues() {
@@ -287,4 +288,5 @@ object PreferencesKeys {
 
     val COMPACT_DIMENSION = booleanPreferencesKey("compact-dimension")
     val EXTERNAL_EXTENSIONS = booleanPreferencesKey("external-extensions")
+    val VOD_PLAYLIST_VIEW_MODE = stringPreferencesKey("vod-playlist-view-mode")
 }
