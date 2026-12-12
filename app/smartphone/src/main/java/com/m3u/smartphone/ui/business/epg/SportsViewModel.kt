@@ -1,6 +1,7 @@
 package com.m3u.smartphone.ui.business.epg
 
 import android.content.Context
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.m3u.data.database.model.ImportResult
@@ -22,18 +23,37 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import timber.log.Timber
 import javax.inject.Inject
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 
 enum class SportsTimeMode { LIVE, SOON }
+
+internal val DEFAULT_SPORTS_PRESET = SportPreset.ALL_SPORTS
+
+@Immutable
+data class SportsUiState(
+    val matches: List<CuratedMatch> = emptyList(),
+    val isLoading: Boolean = true,
+)
+
+internal fun Flow<SportsTimeMode>.observeSportsUiState(
+    observeMatchesForMode: (SportsTimeMode) -> Flow<List<CuratedMatch>>,
+): Flow<SportsUiState> = flatMapLatest { currentMode ->
+    observeMatchesForMode(currentMode)
+        .map { matches -> SportsUiState(matches = matches, isLoading = false) }
+        .onStart { emit(SportsUiState(matches = emptyList(), isLoading = true)) }
+}
 
 @HiltViewModel
 class SportsViewModel @Inject constructor(
@@ -45,8 +65,10 @@ class SportsViewModel @Inject constructor(
     private val googleCastManager: GoogleCastManager,
     private val messager: Messager,
 ) : ViewModel() {
+    private val timber = Timber.tag("SportsViewModel")
+
     val mode = MutableStateFlow(SportsTimeMode.LIVE)
-    val preset = MutableStateFlow(SportPreset.FOOTBALL)
+    val preset = MutableStateFlow(DEFAULT_SPORTS_PRESET)
 
     private val _selectedChannelByMatch = MutableStateFlow<Map<String, Int>>(emptyMap())
     val selectedChannelByMatch: StateFlow<Map<String, Int>> = _selectedChannelByMatch.asStateFlow()
@@ -74,22 +96,34 @@ class SportsViewModel @Inject constructor(
         }
     }
 
-    val matches: StateFlow<List<CuratedMatch>> = combine(clock, mode, preset) { now, currentMode, currentPreset ->
-        Triple(now, currentMode, currentPreset)
-    }.flatMapLatest { (now, currentMode, currentPreset) ->
-        val end = when (currentMode) {
-            SportsTimeMode.LIVE -> now
-            SportsTimeMode.SOON -> now + 12.hours.inWholeMilliseconds
+    val uiState: StateFlow<SportsUiState> = mode
+        .observeSportsUiState { currentMode ->
+            val windowDurationMs = when (currentMode) {
+                SportsTimeMode.LIVE -> 0L
+                SportsTimeMode.SOON -> 12.hours.inWholeMilliseconds
+            }
+            programmeRepository.observeSportsMatches(
+                clock = clock,
+                windowDurationMs = windowDurationMs,
+                preset = preset,
+                includeLiveUnscheduledChannels = currentMode == SportsTimeMode.LIVE,
+                upcomingOnly = currentMode == SportsTimeMode.SOON,
+            )
         }
-        programmeRepository.observeSportsMatches(
-            now = now,
-            windowStart = now,
-            windowEnd = end,
-            preset = currentPreset,
-            includeLiveUnscheduledChannels = currentMode == SportsTimeMode.LIVE,
-            upcomingOnly = currentMode == SportsTimeMode.SOON,
+        .onEach { state ->
+            timber.i(
+                "sportsState mode=%s preset=%s isLoading=%s matches=%d",
+                mode.value.name,
+                preset.value.id,
+                state.isLoading,
+                state.matches.size,
+            )
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = SportsUiState(matches = emptyList(), isLoading = true),
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     fun selectSource(matchId: String, channelId: Int) {
         _selectedChannelByMatch.update { current -> current + (matchId to channelId) }

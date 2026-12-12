@@ -6,16 +6,18 @@ import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.RawQuery
 import androidx.room.Transaction
 import androidx.room.Upsert
+import androidx.sqlite.db.SimpleSQLiteQuery
+import androidx.sqlite.db.SupportSQLiteQuery
 import com.m3u.data.database.model.AdjacentChannels
 import com.m3u.data.database.model.Channel
 import com.m3u.data.database.model.ChannelMetadataBase
 import com.m3u.data.database.model.ExtensionChannelMetadataOverlay
+import com.m3u.data.database.model.Playlist
 import com.m3u.data.database.model.SportsChannelCandidate
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.map
-import java.util.Locale
 
 @Dao
 interface ChannelDao {
@@ -185,36 +187,17 @@ interface ChannelDao {
     @Query("SELECT DISTINCT kind FROM streams WHERE playlist_url = :playlistUrl")
     fun observeDistinctKindsByPlaylistUrl(playlistUrl: String): Flow<List<Int>>
 
-    @Query(
-        """
-        SELECT s.id AS channel_id,
-               s.title AS channel_title,
-               s.`group` AS channel_group,
-               s.url AS channel_url,
-               s.cover AS channel_cover,
-               s.relation_id AS relation_id,
-               pl.title AS playlist_title,
-               s.playlist_url AS playlist_url
-        FROM streams AS s
-        JOIN playlists AS pl ON pl.url = s.playlist_url
-        WHERE s.hidden = 0
-          AND s.kind = 0
-        ORDER BY s.`group` ASC, s.title ASC
-        """
-    )
-    fun observeVisibleLiveChannelCandidates(): Flow<List<SportsChannelCandidate>>
+    // Use @RawQuery so sports keyword filtering runs in SQLite (bounded by LIMIT)
+    // without triggering Room KSP's ANTLR SQLiteParser backtracking on many OR LIKE clauses.
+    @RawQuery(observedEntities = [Channel::class, Playlist::class])
+    fun observeSportsChannelCandidatesRaw(
+        query: SupportSQLiteQuery,
+    ): Flow<List<SportsChannelCandidate>>
 
-    // Filter sports keywords in Kotlin to avoid catastrophic ANTLR backtracking in Room KSP
-    // when chaining 26 OR LIKE predicates inside a single @Query.
-    fun observeSportsChannelCandidates(): Flow<List<SportsChannelCandidate>> =
-        observeVisibleLiveChannelCandidates().map { candidates ->
-            candidates.filter { candidate ->
-                val groupLower = candidate.channelGroup.lowercase(Locale.ROOT)
-                val titleLower = candidate.channelTitle.lowercase(Locale.ROOT)
-                SPORTS_GROUP_KEYWORDS.any { keyword -> groupLower.contains(keyword) } ||
-                    SPORTS_TITLE_KEYWORDS.any { keyword -> titleLower.contains(keyword) }
-            }
-        }
+    fun observeSportsChannelCandidates(
+        limit: Int = SportsChannelQueryBuilder.DEFAULT_SPORTS_CHANNEL_CANDIDATE_LIMIT,
+    ): Flow<List<SportsChannelCandidate>> =
+        observeSportsChannelCandidatesRaw(SportsChannelQueryBuilder.buildQuery(limit))
 
     @Query(
         """
@@ -587,34 +570,122 @@ interface ChannelDao {
     fun pagingAll(query: String): PagingSource<Int, Channel>
 }
 
-private val SPORTS_GROUP_KEYWORDS = listOf(
-    "sport",
-    "football",
-    "soccer",
-    "epl",
-    "premier",
-    "champions",
-    "uefa",
-    "laliga",
-    "la liga",
-    "serie a",
-    "bundesliga",
-    "ligue",
-    "ppv",
-    "match",
-    "bein",
-    "dazn",
-    "espn",
-    "sky",
-    "f1",
-    "ufc",
-    "nba",
-    "nfl",
-    "tennis",
-    "cricket",
-)
+internal object SportsChannelQueryBuilder {
+    const val DEFAULT_SPORTS_CHANNEL_CANDIDATE_LIMIT = 500
 
-private val SPORTS_TITLE_KEYWORDS = listOf(
-    " vs ",
-    " v ",
-)
+    private val SPORTS_GROUP_OR_TITLE_KEYWORDS = listOf(
+        "sport",
+        "football",
+        "soccer",
+        "futebol",
+        "futbol",
+        "calcio",
+        "epl",
+        "premier league",
+        "champions league",
+        "ucl",
+        "uefa",
+        "laliga",
+        "la liga",
+        "serie a",
+        "bundesliga",
+        "ligue 1",
+        "mls",
+        "fa cup",
+        "carabao",
+        "basketball",
+        "nba",
+        "wnba",
+        "euroleague",
+        "nfl",
+        "nhl",
+        "mlb",
+        "rugby",
+        "golf",
+        "cricket",
+        "ipl",
+        "tennis",
+        "atp",
+        "wta",
+        "wimbledon",
+        "ufc",
+        "mma",
+        "boxing",
+        "wwe",
+        "aew",
+        "formula 1",
+        "f1",
+        "motogp",
+        "nascar",
+        "bein",
+        "dazn",
+        "espn",
+        "tsn",
+        "ppv",
+    )
+
+    private val SPORTS_FIXTURE_TITLE_KEYWORDS = listOf(
+        " vs ",
+        " v ",
+    )
+
+    data class SqlQuerySpec(
+        val sql: String,
+        val bindArgs: List<Any>,
+    )
+
+    fun buildSpec(limit: Int = DEFAULT_SPORTS_CHANNEL_CANDIDATE_LIMIT): SqlQuerySpec {
+        require(limit > 0) { "limit must be positive" }
+        val predicates = mutableListOf<String>()
+        val bindArgs = mutableListOf<Any>()
+
+        SPORTS_GROUP_OR_TITLE_KEYWORDS.forEach { keyword ->
+            val pattern = "%$keyword%"
+            predicates += "LOWER(s.`group`) LIKE ?"
+            bindArgs += pattern
+            predicates += "LOWER(s.title) LIKE ?"
+            bindArgs += pattern
+        }
+        SPORTS_FIXTURE_TITLE_KEYWORDS.forEach { keyword ->
+            predicates += "LOWER(s.title) LIKE ?"
+            bindArgs += "%$keyword%"
+        }
+
+        // Order fixture-like titles first so live match feeds stay ahead of the LIMIT cap.
+        val fixtureOrderClauses = SPORTS_FIXTURE_TITLE_KEYWORDS.map { keyword ->
+            bindArgs += "%$keyword%"
+            "LOWER(s.title) LIKE ?"
+        }.joinToString(" OR ")
+
+        bindArgs += limit
+
+        val sql = buildString {
+            appendLine("SELECT s.id AS channel_id,")
+            appendLine("       s.title AS channel_title,")
+            appendLine("       s.`group` AS channel_group,")
+            appendLine("       s.url AS channel_url,")
+            appendLine("       s.cover AS channel_cover,")
+            appendLine("       s.relation_id AS relation_id,")
+            appendLine("       pl.title AS playlist_title,")
+            appendLine("       s.playlist_url AS playlist_url")
+            appendLine("FROM streams AS s")
+            appendLine("JOIN playlists AS pl ON pl.url = s.playlist_url")
+            appendLine("WHERE s.hidden = 0")
+            appendLine("  AND s.kind = 0")
+            append("  AND (")
+            append(predicates.joinToString(" OR "))
+            appendLine(")")
+            appendLine("ORDER BY CASE WHEN $fixtureOrderClauses THEN 0 ELSE 1 END,")
+            appendLine("         s.`group` ASC,")
+            appendLine("         s.title ASC")
+            append("LIMIT ?")
+        }
+
+        return SqlQuerySpec(sql = sql, bindArgs = bindArgs)
+    }
+
+    fun buildQuery(limit: Int = DEFAULT_SPORTS_CHANNEL_CANDIDATE_LIMIT): SimpleSQLiteQuery {
+        val spec = buildSpec(limit)
+        return SimpleSQLiteQuery(spec.sql, spec.bindArgs.toTypedArray())
+    }
+}
