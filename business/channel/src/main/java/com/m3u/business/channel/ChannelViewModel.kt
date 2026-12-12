@@ -9,7 +9,6 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.C
-import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
@@ -17,6 +16,8 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkQuery
 import com.m3u.core.foundation.util.coroutine.flatmapCombined
+import com.m3u.core.foundation.util.paging.PagingSourceRegistry
+import com.m3u.core.foundation.util.paging.trackedPagerFlow
 import com.m3u.core.foundation.wrapper.Sort
 import com.m3u.data.database.model.AdjacentChannels
 import com.m3u.data.database.model.Channel
@@ -253,7 +254,10 @@ class ChannelViewModel @Inject constructor(
         playbackLifecycle.destroy()
     }
 
+    private val pagingSourceRegistry = PagingSourceRegistry()
+
     override fun onCleared() {
+        pagingSourceRegistry.invalidateAll()
         playbackLifecycle.clear()
         super.onCleared()
     }
@@ -304,15 +308,12 @@ class ChannelViewModel @Inject constructor(
     // or the episodes which is in the same series.
     val pagingChannels: Flow<PagingData<Channel>> = playlist.flatMapLatest { playlist ->
         playlist ?: return@flatMapLatest flowOf(PagingData.empty())
-        Pager(PagingConfig(10)) {
-            channelRepository.pagingAllByPlaylistUrl(
-                playlist.url,
-                channel.value?.category.orEmpty(),
-                "",
-                Sort.UNSPECIFIED
-            )
-        }
-            .flow
+        createChannelCategoryPagerFlow(
+            channelRepository = channelRepository,
+            playlistUrl = playlist.url,
+            currentChannel = channel,
+            registry = pagingSourceRegistry,
+        )
     }
         .cachedIn(viewModelScope)
 
@@ -325,8 +326,8 @@ class ChannelViewModel @Inject constructor(
             playlistUrl = playlist.url,
             relationId = relationId
         )
-            .cachedIn(viewModelScope)
     }
+        .cachedIn(viewModelScope)
 
     private val defaultProgrammeRange: ProgrammeRange
         get() = with(Clock.System.now()) {
@@ -363,3 +364,21 @@ class ChannelViewModel @Inject constructor(
         }
     }
 }
+
+private fun createChannelCategoryPagerFlow(
+    channelRepository: ChannelRepository,
+    playlistUrl: String,
+    currentChannel: StateFlow<Channel?>,
+    registry: PagingSourceRegistry,
+): Flow<PagingData<Channel>> = trackedPagerFlow(
+    config = PagingConfig(10),
+    registry = registry,
+    pagingSourceFactory = {
+        channelRepository.pagingAllByPlaylistUrl(
+            playlistUrl,
+            currentChannel.value?.category.orEmpty(),
+            "",
+            Sort.UNSPECIFIED,
+        )
+    },
+)

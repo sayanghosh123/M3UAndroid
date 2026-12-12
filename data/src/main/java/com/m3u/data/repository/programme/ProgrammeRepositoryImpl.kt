@@ -1,11 +1,11 @@
 package com.m3u.data.repository.programme
 
 import android.content.Context
-import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.room.withTransaction
 import com.m3u.core.foundation.util.basic.letIf
+import com.m3u.core.foundation.util.paging.trackedPagerFlow
 import com.m3u.data.api.OkhttpClient
 import com.m3u.data.database.M3UDatabase
 import com.m3u.data.database.dao.ChannelDao
@@ -73,16 +73,18 @@ internal class ProgrammeRepositoryImpl @Inject constructor(
         .map { playlist -> playlist?.epgUrlsOrXtreamXmlUrl() ?: emptyList() }
         .map { epgUrls -> findValidEpgUrl(epgUrls, relationId, defaultProgrammeRange) }
         .flatMapLatest { epgUrl ->
-            Pager(PagingConfig(15)) { programmeDao.pagingProgrammes(epgUrl, relationId) }.flow
+            trackedPagerFlow(PagingConfig(15)) {
+                programmeDao.pagingProgrammes(epgUrl, relationId)
+            }
         }
 
     override fun searchAll(
         query: String,
         category: String?,
     ): Flow<PagingData<ProgrammeSearchResult>> =
-        Pager(PagingConfig(pageSize = 30)) {
+        trackedPagerFlow(PagingConfig(pageSize = 30)) {
             programmeDao.searchAll(query.trim(), category?.trim()?.takeIf(String::isNotEmpty))
-        }.flow
+        }
 
     override fun observeSports(
         windowStart: Long,

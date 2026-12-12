@@ -9,11 +9,12 @@ import androidx.core.graphics.drawable.IconCompat
 import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
 import com.m3u.core.foundation.Contracts
+import com.m3u.core.foundation.util.paging.PagingSourceRegistry
+import com.m3u.core.foundation.util.paging.trackedPagerFlow
 import com.m3u.core.foundation.architecture.preferences.PreferencesKeys
 import com.m3u.core.foundation.architecture.preferences.Settings
 import com.m3u.core.foundation.architecture.preferences.flowOf
@@ -86,13 +87,21 @@ class FavoriteViewModel @Inject constructor(
         sortIndex.update { sorts.indexOf(sort).coerceAtLeast(0) }
     }
 
-    val channels: Flow<PagingData<Channel>> = sort.flatMapLatest {
-        Pager(PagingConfig(10)) {
-            channelRepository.pagingAllFavorite(it)
-        }
-            .flow
+    private val pagingSourceRegistry = PagingSourceRegistry()
+
+    val channels: Flow<PagingData<Channel>> = sort.flatMapLatest { sort ->
+        createFavoriteChannelsPagerFlow(
+            channelRepository = channelRepository,
+            sort = sort,
+            registry = pagingSourceRegistry,
+        )
     }
         .cachedIn(viewModelScope)
+
+    override fun onCleared() {
+        pagingSourceRegistry.invalidateAll()
+        super.onCleared()
+    }
 
     fun favourite(id: Int) {
         viewModelScope.launch {
@@ -149,3 +158,13 @@ class FavoriteViewModel @Inject constructor(
     suspend fun getPlaylist(playlistUrl: String): Playlist? =
         playlistRepository.get(playlistUrl)
 }
+
+private fun createFavoriteChannelsPagerFlow(
+    channelRepository: ChannelRepository,
+    sort: Sort,
+    registry: PagingSourceRegistry,
+): Flow<PagingData<Channel>> = trackedPagerFlow(
+    config = PagingConfig(10),
+    registry = registry,
+    pagingSourceFactory = { channelRepository.pagingAllFavorite(sort) },
+)
