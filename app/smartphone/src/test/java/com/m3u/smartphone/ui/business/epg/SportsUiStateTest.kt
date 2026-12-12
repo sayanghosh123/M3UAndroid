@@ -2,6 +2,7 @@ package com.m3u.smartphone.ui.business.epg
 
 import com.m3u.data.repository.programme.CuratedMatch
 import com.m3u.data.repository.programme.MatchBroadcastSource
+import com.m3u.data.repository.programme.ScheduleFetchStatus
 import com.m3u.data.repository.programme.SportPreset
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -86,6 +87,36 @@ class SportsUiStateTest {
             val loadedSoon = emissions.receive()
             assertFalse(loadedSoon.isLoading)
             assertTrue(loadedSoon.matches.isEmpty())
+
+            job.cancel()
+        }
+    }
+
+    @Test
+    fun `propagates unavailable schedule status for fallback banner`() = runBlocking {
+        withTimeout(5_000L) {
+            val mode = MutableStateFlow(SportsTimeMode.LIVE)
+            val status = MutableStateFlow(ScheduleFetchStatus.UNAVAILABLE)
+            val emissions = Channel<SportsUiState>(Channel.UNLIMITED)
+
+            val job = launch(start = CoroutineStart.UNDISPATCHED) {
+                mode.observeSportsUiState(
+                    scheduleStatus = status,
+                ) {
+                    flow { emit(emptyList()) }
+                }.collect(emissions::send)
+            }
+
+            val initial = emissions.receive()
+            assertTrue(initial.isLoading)
+
+            val loaded = emissions.receive()
+            assertFalse(loaded.isLoading)
+            assertEquals(ScheduleFetchStatus.UNAVAILABLE, loaded.scheduleStatus)
+
+            status.value = ScheduleFetchStatus.AVAILABLE
+            val refreshed = emissions.receive()
+            assertEquals(ScheduleFetchStatus.AVAILABLE, refreshed.scheduleStatus)
 
             job.cancel()
         }

@@ -10,8 +10,10 @@ import com.m3u.data.repository.media.MediaRepository
 import com.m3u.data.repository.media.MediaRepositoryImpl
 import com.m3u.data.repository.playlist.PlaylistRepository
 import com.m3u.data.repository.playlist.PlaylistRepositoryImpl
+import com.m3u.data.repository.programme.EspnScheduleClient
 import com.m3u.data.repository.programme.ProgrammeRepository
 import com.m3u.data.repository.programme.ProgrammeRepositoryImpl
+import com.m3u.data.repository.programme.SportsScheduleProvider
 import com.m3u.data.repository.tv.TvRepository
 import com.m3u.data.repository.tv.TvRepositoryImpl
 import dagger.Binds
@@ -46,6 +48,12 @@ internal interface RepositoryModule {
     fun bindProgrammeRepository(
         repositoryImpl: ProgrammeRepositoryImpl
     ): ProgrammeRepository
+
+    @Binds
+    @Singleton
+    fun bindSportsScheduleProvider(
+        provider: EspnScheduleClient
+    ): SportsScheduleProvider
 
     @Binds
     @Singleton
