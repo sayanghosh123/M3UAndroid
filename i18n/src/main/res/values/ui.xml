@@ -118,4 +118,8 @@
         <item quantity="other">%1$d days</item>
     </plurals>
     <string name="ui_never">Never</string>
+    <string name="ui_episodes_season_number">Season %1$d</string>
+    <string name="ui_episodes_season_specials">Specials</string>
+    <string name="ui_episodes_season_other">Other</string>
+    <string name="ui_episodes_season_filter_description">Season filter</string>
 </resources>
