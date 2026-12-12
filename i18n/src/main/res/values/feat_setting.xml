@@ -361,4 +361,8 @@
     <string name="feat_setting_player_mode_description">Choose whether streams open in the built-in Media3 player or hand off to an external player such as VLC.</string>
     <string name="feat_setting_player_mode_internal">internal player</string>
     <string name="feat_setting_player_mode_external">external player (VLC / MX)</string>
+    <string name="feat_setting_preferred_language">preferred audio &amp; subtitle language</string>
+    <string name="feat_setting_preferred_language_description">Used for opt-in language filter chips in Search. Nothing is hidden by default.</string>
+    <string name="feat_setting_preferred_language_dialog_title">Preferred language</string>
+    <string name="feat_setting_preferred_language_dialog_close">Close</string>
 </resources>

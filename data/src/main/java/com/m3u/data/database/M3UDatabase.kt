@@ -5,6 +5,7 @@ import androidx.room.Database
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 import com.m3u.data.database.dao.ChannelDao
+import com.m3u.data.database.dao.ChannelMediaTracksDao
 import com.m3u.data.database.dao.ColorSchemeDao
 import com.m3u.data.database.dao.CuratedEventDao
 import com.m3u.data.database.dao.EpisodeDao
@@ -13,6 +14,7 @@ import com.m3u.data.database.dao.ProgrammeDao
 import com.m3u.data.database.dao.ProviderDao
 import com.m3u.data.database.dao.WatchHistoryDao
 import com.m3u.data.database.model.Channel
+import com.m3u.data.database.model.ChannelMediaTracks
 import com.m3u.data.database.model.ChannelMetadataBase
 import com.m3u.data.database.model.ChannelPlaybackReference
 import com.m3u.data.database.model.ColorScheme
@@ -41,8 +43,9 @@ import com.m3u.data.database.model.WatchHistory
         ExtensionChannelMetadataOverlay::class,
         CuratedEvent::class,
         WatchHistory::class,
+        ChannelMediaTracks::class,
     ],
-    version = 28,
+    version = 29,
     exportSchema = true,
     autoMigrations = [
         AutoMigration(
@@ -85,11 +88,13 @@ import com.m3u.data.database.model.WatchHistory
         AutoMigration(from = 23, to = 24),
         AutoMigration(from = 26, to = 27),
         AutoMigration(from = 27, to = 28),
+        AutoMigration(from = 28, to = 29),
     ]
 )
 @TypeConverters(Converters::class)
 internal abstract class M3UDatabase : RoomDatabase() {
     abstract fun channelDao(): ChannelDao
+    abstract fun channelMediaTracksDao(): ChannelMediaTracksDao
     abstract fun playlistDao(): PlaylistDao
     abstract fun episodeDao(): EpisodeDao
     abstract fun programmeDao(): ProgrammeDao

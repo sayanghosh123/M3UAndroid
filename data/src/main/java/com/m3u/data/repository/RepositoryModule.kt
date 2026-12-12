@@ -12,6 +12,8 @@ import com.m3u.data.repository.playlist.PlaylistRepository
 import com.m3u.data.repository.playlist.PlaylistRepositoryImpl
 import com.m3u.data.repository.programme.ProgrammeRepository
 import com.m3u.data.repository.programme.ProgrammeRepositoryImpl
+import com.m3u.data.repository.tracks.ChannelMediaTracksRepository
+import com.m3u.data.repository.tracks.ChannelMediaTracksRepositoryImpl
 import com.m3u.data.repository.tv.TvRepository
 import com.m3u.data.repository.tv.TvRepositoryImpl
 import dagger.Binds
@@ -52,6 +54,12 @@ internal interface RepositoryModule {
     fun bindMediaRepository(
         repository: MediaRepositoryImpl
     ): MediaRepository
+
+    @Binds
+    @Singleton
+    fun bindChannelMediaTracksRepository(
+        repository: ChannelMediaTracksRepositoryImpl
+    ): ChannelMediaTracksRepository
 
     @Binds
     @Singleton
