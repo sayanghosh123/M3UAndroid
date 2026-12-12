@@ -170,4 +170,116 @@ class SportsMatchCurationTest {
         assertEquals("Bayern Munich", match.awayTeam)
         assertEquals("UEFA Champions League", match.competition)
     }
+
+    @Test
+    fun `all sports preset includes unscheduled live channels from both sports groups and country groups`() {
+        val now = 3_000_000_000L
+        val channels = listOf(
+            SportsChannelCandidate(
+                channelId = 10,
+                channelTitle = "Sky Sports Main Event FHD",
+                channelGroup = "UK | Sports",
+                channelUrl = "http://provider.test/live/10.ts",
+                channelCover = null,
+                relationId = null,
+                playlistTitle = "Xtream Live",
+                playlistUrl = "http://provider.test/xtream?type=live",
+            ),
+            SportsChannelCandidate(
+                channelId = 11,
+                channelTitle = "ESPN HD",
+                channelGroup = "US | Entertainment",
+                channelUrl = "http://provider.test/live/11.ts",
+                channelCover = null,
+                relationId = null,
+                playlistTitle = "Xtream Live",
+                playlistUrl = "http://provider.test/xtream?type=live",
+            ),
+            SportsChannelCandidate(
+                channelId = 12,
+                channelTitle = "DAZN 1 FHD",
+                channelGroup = "DE | Regional",
+                channelUrl = "http://provider.test/live/12.ts",
+                channelCover = null,
+                relationId = null,
+                playlistTitle = "Xtream Live",
+                playlistUrl = "http://provider.test/xtream?type=live",
+            ),
+            SportsChannelCandidate(
+                channelId = 13,
+                channelTitle = "IPL Live 1",
+                channelGroup = "India | HD",
+                channelUrl = "http://provider.test/live/13.ts",
+                channelCover = null,
+                relationId = null,
+                playlistTitle = "Xtream Live",
+                playlistUrl = "http://provider.test/xtream?type=live",
+            ),
+            SportsChannelCandidate(
+                channelId = 14,
+                channelTitle = "UEFA TV HD",
+                channelGroup = "EU | General",
+                channelUrl = "http://provider.test/live/14.ts",
+                channelCover = null,
+                relationId = null,
+                playlistTitle = "Xtream Live",
+                playlistUrl = "http://provider.test/xtream?type=live",
+            ),
+            SportsChannelCandidate(
+                channelId = 15,
+                channelTitle = "BBC One HD",
+                channelGroup = "UK | General",
+                channelUrl = "http://provider.test/live/15.ts",
+                channelCover = null,
+                relationId = null,
+                playlistTitle = "Xtream Live",
+                playlistUrl = "http://provider.test/xtream?type=live",
+            ),
+        )
+
+        val allSports = SportsMatchCuration.curateMatches(
+            programmes = emptyList(),
+            sportsChannels = channels,
+            curatedEvents = emptyList(),
+            preset = SportPreset.ALL_SPORTS,
+            now = now,
+            includeLiveUnscheduledChannels = true,
+            upcomingOnly = false,
+        )
+
+        assertEquals(
+            setOf(10, 11, 12, 13, 14),
+            allSports.flatMap { it.sources }.map { it.channelId }.toSet(),
+        )
+        assertTrue(allSports.all { it.isLive })
+    }
+
+    @Test
+    fun `soon mode excludes unscheduled live channels even under all sports preset`() {
+        val now = 3_000_000_000L
+        val channels = listOf(
+            SportsChannelCandidate(
+                channelId = 10,
+                channelTitle = "Sky Sports Main Event FHD",
+                channelGroup = "UK | Sports",
+                channelUrl = "http://provider.test/live/10.ts",
+                channelCover = null,
+                relationId = null,
+                playlistTitle = "Xtream Live",
+                playlistUrl = "http://provider.test/xtream?type=live",
+            ),
+        )
+
+        val soon = SportsMatchCuration.curateMatches(
+            programmes = emptyList(),
+            sportsChannels = channels,
+            curatedEvents = emptyList(),
+            preset = SportPreset.ALL_SPORTS,
+            now = now,
+            includeLiveUnscheduledChannels = false,
+            upcomingOnly = true,
+        )
+
+        assertTrue(soon.isEmpty())
+    }
 }

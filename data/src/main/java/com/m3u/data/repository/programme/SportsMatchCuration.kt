@@ -11,6 +11,14 @@ enum class SportPreset(
     val keywords: List<String>,
     val excludeKeywords: List<String> = emptyList(),
 ) {
+    ALL_SPORTS(
+        id = "all",
+        keywords = listOf(
+            "sport", "football", "soccer", "basketball", "nba", "nfl", "nhl", "mlb",
+            "cricket", "tennis", "rugby", "mma", "ufc", "boxing", "motorsport",
+            "formula 1", "f1", "motogp", "nascar", "golf", "cycling", "athletics",
+        ),
+    ),
     FOOTBALL(
         id = "football",
         keywords = listOf(
@@ -80,14 +88,6 @@ enum class SportPreset(
             "mlb",
             "baseball",
             "golf",
-        ),
-    ),
-    ALL_SPORTS(
-        id = "all",
-        keywords = listOf(
-            "sport", "football", "soccer", "basketball", "nba", "nfl", "nhl", "mlb",
-            "cricket", "tennis", "rugby", "mma", "ufc", "boxing", "motorsport",
-            "formula 1", "f1", "motogp", "nascar", "golf", "cycling", "athletics",
         ),
     ),
     BASKETBALL(
@@ -163,12 +163,10 @@ private data class IntermediateBroadcast(
 )
 
 object SportsMatchCuration {
-    private val SPORTS_CHANNEL_OR_EPG_KEYWORDS = listOf(
-        "sport", "football", "soccer", "premier league", "epl", "champions league", "ucl",
-        "la liga", "laliga", "serie a", "bundesliga", "ligue 1", "mls", "fa cup", "carabao",
-        "nba", "nfl", "nhl", "mlb", "ufc", "mma", "boxing", "tennis", "cricket",
-        "formula 1", "f1", "motogp", "nascar", "rugby", "golf", "bein", "dazn", "espn", "sky sports",
-    )
+    private val SPORTS_CHANNEL_OR_EPG_KEYWORDS = (
+        SportPreset.entries.flatMap { it.keywords } +
+            listOf("uefa", "bein", "dazn", "espn", "sky sports", "tsn")
+        ).distinct()
 
     private val BRACKET_TAG_REGEX = Regex("""(\[[^\]]*]|\([^)]*\))""")
     private val LEADING_LIVE_REGEX = Regex("""^(?:live|replay|hd|fhd|uhd|4k)\s*[:|\-]\s*""", RegexOption.IGNORE_CASE)
