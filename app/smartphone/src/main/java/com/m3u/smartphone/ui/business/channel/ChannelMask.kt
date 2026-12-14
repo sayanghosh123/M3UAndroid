@@ -36,13 +36,18 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Cast
+import androidx.compose.material.icons.rounded.FitScreen
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureInPicture
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.ScreenRotationAlt
+import androidx.compose.material.icons.rounded.ZoomOutMap
+import com.m3u.core.foundation.architecture.preferences.ClipMode
+import com.m3u.core.foundation.architecture.preferences.mutablePreferenceOf
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Star
@@ -232,6 +237,7 @@ fun ChannelMask(
     }
 
     var volumeBeforeMuted: Float by remember { mutableFloatStateOf(0.4f) }
+    var clipMode by mutablePreferenceOf(PreferencesKeys.CLIP_MODE)
 
     var bufferedPosition: Long? by remember { mutableStateOf(null) }
     LaunchedEffect(bufferedPosition) {
@@ -351,6 +357,30 @@ fun ChannelMask(
                         onClick = openInExternalPlayer,
                         contentDescription = stringResource(string.feat_channel_tooltip_open_external),
                         wakeWhenClicked = false,
+                    )
+                }
+                if (playerState.videoSize.isNotEmpty) {
+                    MaskButton(
+                        state = maskState,
+                        icon = when (clipMode) {
+                            ClipMode.CLIP -> Icons.Rounded.ZoomOutMap
+                            ClipMode.STRETCHED -> Icons.Rounded.AspectRatio
+                            else -> Icons.Rounded.FitScreen
+                        },
+                        onClick = {
+                            clipMode = when (clipMode) {
+                                ClipMode.ADAPTIVE -> ClipMode.CLIP
+                                ClipMode.CLIP -> ClipMode.STRETCHED
+                                else -> ClipMode.ADAPTIVE
+                            }
+                        },
+                        contentDescription = stringResource(string.feat_setting_clip_mode) + ": " + stringResource(
+                            when (clipMode) {
+                                ClipMode.CLIP -> string.feat_setting_clip_mode_clip
+                                ClipMode.STRETCHED -> string.feat_setting_clip_mode_stretched
+                                else -> string.feat_setting_clip_mode_adaptive
+                            }
+                        ),
                     )
                 }
                 if (playerState.videoSize.isNotEmpty) {
