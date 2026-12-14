@@ -15,10 +15,18 @@ import androidx.paging.insertHeaderItem
 import androidx.paging.map as pagingMap
 import androidx.work.WorkManager
 import com.m3u.business.playlist.ChannelWithProgramme
+import com.m3u.core.foundation.architecture.preferences.PreferredLanguage
+import com.m3u.core.foundation.architecture.preferences.PreferencesKeys
+import com.m3u.core.foundation.architecture.preferences.Settings
+import com.m3u.core.foundation.architecture.preferences.flowOf
 import com.m3u.data.api.TvApiDelegate
+import com.m3u.data.database.model.Channel
+import com.m3u.data.database.model.ChannelMediaTracks
+import com.m3u.data.language.ChannelLanguageFilterMode
 import com.m3u.data.repository.channel.ChannelRepository
 import com.m3u.data.repository.extension.ExtensionContributionRepository
 import com.m3u.data.repository.playlist.PlaylistRepository
+import com.m3u.data.repository.tracks.ChannelMediaTracksRepository
 import com.m3u.data.repository.tv.ConnectionToTvValue
 import com.m3u.data.repository.tv.TvRepository
 import com.m3u.data.tv.model.RemoteDirection
@@ -31,6 +39,7 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -51,12 +60,40 @@ import javax.inject.Inject
 class AppViewModel @Inject constructor(
     private val playlistRepository: PlaylistRepository,
     private val channelRepository: ChannelRepository,
+    private val channelMediaTracksRepository: ChannelMediaTracksRepository,
     private val extensionContributionRepository: ExtensionContributionRepository,
+    private val settings: Settings,
     private val workManager: WorkManager,
     private val tvRepository: TvRepository,
     private val tvApi: TvApiDelegate,
 ) : ViewModel() {
     var searchQuery = mutableStateOf("")
+    var languageFilterMode by mutableStateOf(ChannelLanguageFilterMode.ALL)
+    var includeUntaggedInLanguageFilter by mutableStateOf(false)
+
+    val preferredLanguage: StateFlow<String> = settings
+        .flowOf(PreferencesKeys.PREFERRED_LANGUAGE)
+        .map(PreferredLanguage::normalize)
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, PreferredLanguage.defaultCode())
+
+    val mediaTracksByUrl: StateFlow<Map<String, ChannelMediaTracks>> = channelMediaTracksRepository
+        .observeAll()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyMap())
+
+    private val languageFilterState: Flow<SearchLanguageFilterState> = combine(
+        preferredLanguage,
+        snapshotFlow { languageFilterMode },
+        snapshotFlow { includeUntaggedInLanguageFilter },
+    ) { preferred, mode, includeUntagged ->
+        SearchLanguageFilterState(
+            preferredLanguage = preferred,
+            mode = mode,
+            includeUntagged = includeUntagged,
+        )
+    }.distinctUntilChanged()
+
+    private var xtreamProbeJob: Job? = null
 
     private val searchQueries = snapshotFlow { searchQuery.value }
         .map(String::trim)
@@ -119,14 +156,38 @@ class AppViewModel @Inject constructor(
         searchQueries,
         localSearchResults,
         extensionSearchResults,
-    ) { query, local, extensionResults ->
+        languageFilterState,
+        mediaTracksByUrl,
+    ) { query, local, extensionResults, filterState, tracksByUrl ->
         val promotedChannels = extensionResults.itemsFor(query)
         val promotedIds = promotedChannels.mapTo(mutableSetOf()) { channel -> channel.id }
-        promotedChannels.asReversed().fold(
+        val merged = promotedChannels.asReversed().fold(
             local.filter { item -> item.channel.id !in promotedIds }
         ) { paging, channel ->
             paging.insertHeaderItem(
                 item = ChannelWithProgramme(channel = channel, programme = null)
+            )
+        }
+        if (filterState.mode == ChannelLanguageFilterMode.ALL) {
+            merged
+        } else {
+            merged.filter { item ->
+                resolveChannelLanguage(item.channel, tracksByUrl).shouldInclude(
+                    preferredLanguage = filterState.preferredLanguage,
+                    mode = filterState.mode,
+                    includeUntagged = filterState.includeUntagged,
+                )
+            }
+        }
+    }
+
+    fun probeVisibleSearchResults(visibleChannels: List<Channel>) {
+        if (visibleChannels.isEmpty() || searchQuery.value.isBlank()) return
+        xtreamProbeJob?.cancel()
+        xtreamProbeJob = viewModelScope.launch {
+            channelMediaTracksRepository.probeXtreamChannels(
+                channels = visibleChannels,
+                maxCount = ChannelMediaTracksRepository.DEFAULT_MAX_PROBE_COUNT,
             )
         }
     }

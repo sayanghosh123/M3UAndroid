@@ -1,9 +1,15 @@
 package com.m3u.smartphone.ui.business.setting.fragments
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AccessTime
@@ -22,16 +28,27 @@ import androidx.compose.material.icons.rounded.SettingsEthernet
 import androidx.compose.material.icons.rounded.SettingsRemote
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Unarchive
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import com.m3u.core.foundation.architecture.preferences.ConnectTimeout
 import com.m3u.core.foundation.architecture.preferences.PlayerMode
 import com.m3u.core.foundation.architecture.preferences.PlaylistStrategy
+import com.m3u.core.foundation.architecture.preferences.PreferredLanguage
 import com.m3u.core.foundation.architecture.preferences.PreferencesKeys
 import com.m3u.core.foundation.architecture.preferences.ReconnectMode
 import com.m3u.core.foundation.architecture.preferences.UnseensMilliseconds
@@ -153,6 +170,74 @@ internal fun OptionalFragment(
                 checked = screencast,
                 onChanged = { screencast = !screencast }
             )
+        }
+        item {
+            var preferredLanguage by mutablePreferenceOf(PreferencesKeys.PREFERRED_LANGUAGE)
+            var showLanguageDialog by remember { mutableStateOf(false) }
+            val currentOption = remember(preferredLanguage) {
+                PreferredLanguage.optionFor(preferredLanguage)
+            }
+            TextPreference(
+                title = stringResource(string.feat_setting_preferred_language).title(),
+                content = stringResource(string.feat_setting_preferred_language_description),
+                icon = Icons.Rounded.Translate,
+                trailing = currentOption.displayName,
+                onClick = { showLanguageDialog = true }
+            )
+            if (showLanguageDialog) {
+                AlertDialog(
+                    onDismissRequest = { showLanguageDialog = false },
+                    title = {
+                        Text(stringResource(string.feat_setting_preferred_language_dialog_title))
+                    },
+                    text = {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 360.dp)
+                        ) {
+                            items(
+                                items = PreferredLanguage.SUPPORTED,
+                                key = { it.code }
+                            ) { option ->
+                                val selected = option.code == currentOption.code
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(spacing.small),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            preferredLanguage = option.code
+                                            showLanguageDialog = false
+                                        }
+                                        .padding(vertical = spacing.extraSmall)
+                                ) {
+                                    RadioButton(
+                                        selected = selected,
+                                        onClick = {
+                                            preferredLanguage = option.code
+                                            showLanguageDialog = false
+                                        }
+                                    )
+                                    Text(
+                                        text = if (option.nativeName == option.displayName) {
+                                            option.displayName
+                                        } else {
+                                            "${option.displayName} (${option.nativeName})"
+                                        },
+                                        style = MaterialTheme.typography.bodyLarge
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { showLanguageDialog = false }) {
+                            Text(stringResource(string.feat_setting_preferred_language_dialog_close))
+                        }
+                    }
+                )
+            }
         }
         item {
             var playerMode by mutablePreferenceOf(PreferencesKeys.DEFAULT_PLAYER_MODE)

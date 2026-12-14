@@ -71,6 +71,7 @@ import com.m3u.data.repository.provider.ProviderOperationException
 import com.m3u.data.repository.provider.ProviderPlaybackCloseReason
 import com.m3u.data.repository.provider.ProviderPlaybackSession
 import com.m3u.data.repository.provider.SubscriptionProviderRepository
+import com.m3u.data.repository.tracks.ChannelMediaTracksRepository
 import com.m3u.data.service.ExternalPlaybackTarget
 import com.m3u.data.service.MediaCommand
 import com.m3u.data.service.PlaybackFailureClassifier
@@ -118,6 +119,7 @@ class PlayerManagerImpl @Inject constructor(
     @param:ProviderOkhttpClient private val providerOkHttpClient: OkHttpClient,
     private val playlistRepository: PlaylistRepository,
     private val channelRepository: ChannelRepository,
+    private val channelMediaTracksRepository: ChannelMediaTracksRepository,
     private val subscriptionProviderRepository: SubscriptionProviderRepository,
     private val cache: Cache,
     private val settings: Settings,
@@ -995,6 +997,65 @@ class PlayerManagerImpl @Inject constructor(
         providerSessionState.runIfCurrent(generation) {
             tracksGroups.value = tracks.groups
             updateTrackTelemetrySnapshot(playerForGeneration(generation), tracks)
+            persistDiscoveredTrackLanguages(mediaCommand.value, tracks)
+        }
+    }
+
+    private fun persistDiscoveredTrackLanguages(
+        command: MediaCommand?,
+        tracks: Tracks,
+    ) {
+        if (command == null || tracks.groups.isEmpty()) return
+        val audioLanguages = linkedSetOf<String>()
+        val subtitleLanguages = linkedSetOf<String>()
+        tracks.groups.forEach { group ->
+            val target = when (group.type) {
+                C.TRACK_TYPE_AUDIO -> audioLanguages
+                C.TRACK_TYPE_TEXT -> subtitleLanguages
+                else -> null
+            } ?: return@forEach
+            for (index in 0 until group.length) {
+                val language = group.getTrackFormat(index).language
+                if (!language.isNullOrBlank()) {
+                    target += language
+                }
+            }
+        }
+        if (audioLanguages.isEmpty() && subtitleLanguages.isEmpty()) return
+
+        ioCoroutineScope.launch {
+            runCatching {
+                when (command) {
+                    is MediaCommand.Common -> {
+                        val playedChannel = channelRepository.get(command.channelId) ?: return@runCatching
+                        channelMediaTracksRepository.recordPlaybackTracks(
+                            channelUrl = playedChannel.url,
+                            channelId = playedChannel.id,
+                            audioLanguages = audioLanguages,
+                            subtitleLanguages = subtitleLanguages,
+                        )
+                    }
+
+                    is MediaCommand.XtreamEpisode -> {
+                        val seriesChannel = channelRepository.get(command.channelId) ?: return@runCatching
+                        val episodeChannel = seriesChannel.copyXtreamEpisode(command.episode)
+                        channelMediaTracksRepository.recordPlaybackTracks(
+                            channelUrl = episodeChannel.url,
+                            channelId = seriesChannel.id,
+                            audioLanguages = audioLanguages,
+                            subtitleLanguages = subtitleLanguages,
+                        )
+                        channelMediaTracksRepository.recordPlaybackTracks(
+                            channelUrl = seriesChannel.url,
+                            channelId = seriesChannel.id,
+                            audioLanguages = audioLanguages,
+                            subtitleLanguages = subtitleLanguages,
+                        )
+                    }
+                }
+            }.onFailure { error ->
+                timber.d("Failed to persist playback track languages (%s)", error.javaClass.simpleName)
+            }
         }
     }
 
