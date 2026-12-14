@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SportsSoccer
 import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -82,7 +83,7 @@ fun SportsRoute(
     val scope = rememberCoroutineScope()
     val mode by viewModel.mode.collectAsStateWithLifecycle()
     val preset by viewModel.preset.collectAsStateWithLifecycle()
-    val matches by viewModel.matches.collectAsStateWithLifecycle()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val selectedChannelByMatch by viewModel.selectedChannelByMatch.collectAsStateWithLifecycle()
     val castState by viewModel.castState.collectAsStateWithLifecycle()
 
@@ -121,7 +122,8 @@ fun SportsRoute(
         SportsScreen(
             mode = mode,
             preset = preset,
-            matches = matches,
+            isLoading = uiState.isLoading,
+            matches = uiState.matches,
             selectedChannelByMatch = selectedChannelByMatch,
             castState = castState,
             contentPadding = contentPadding,
@@ -170,6 +172,7 @@ fun SportsRoute(
 private fun SportsScreen(
     mode: SportsTimeMode,
     preset: SportPreset,
+    isLoading: Boolean,
     matches: List<CuratedMatch>,
     selectedChannelByMatch: Map<String, Int>,
     castState: GoogleCastSessionState,
@@ -238,54 +241,68 @@ private fun SportsScreen(
             }
         }
 
-        if (matches.isEmpty()) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .padding(spacing.large),
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(spacing.small),
+        when {
+            isLoading -> {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(spacing.large),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SportsSoccer,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(36.dp),
-                    )
-                    Text(
-                        text = stringResource(R.string.feat_epg_sports_empty),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    CircularProgressIndicator()
                 }
             }
-        } else {
-            LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(spacing.medium),
-                contentPadding = PaddingValues(bottom = spacing.medium),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-            ) {
-                items(matches, key = { it.id }) { match ->
-                    val selectedChannelId = selectedChannelByMatch[match.id]
-                    val activeSource = match.sources.firstOrNull { it.channelId == selectedChannelId }
-                        ?: match.sources.first()
-                    CuratedMatchCard(
-                        match = match,
-                        selectedSource = activeSource,
-                        castConnected = castState.isConnected,
-                        onSelectSource = { source ->
-                            onSourceSelected(match.id, source.channelId)
-                        },
-                        onWatch = { onWatch(activeSource) },
-                        onOpenExternal = { onOpenExternal(activeSource) },
-                        onCast = { onCast(activeSource) },
-                    )
+            matches.isEmpty() -> {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(spacing.large),
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(spacing.small),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SportsSoccer,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(36.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.feat_epg_sports_empty),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            else -> {
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(spacing.medium),
+                    contentPadding = PaddingValues(bottom = spacing.medium),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                ) {
+                    items(matches, key = { it.id }) { match ->
+                        val selectedChannelId = selectedChannelByMatch[match.id]
+                        val activeSource = match.sources.firstOrNull { it.channelId == selectedChannelId }
+                            ?: match.sources.first()
+                        CuratedMatchCard(
+                            match = match,
+                            selectedSource = activeSource,
+                            castConnected = castState.isConnected,
+                            onSelectSource = { source ->
+                                onSourceSelected(match.id, source.channelId)
+                            },
+                            onWatch = { onWatch(activeSource) },
+                            onOpenExternal = { onOpenExternal(activeSource) },
+                            onCast = { onCast(activeSource) },
+                        )
+                    }
                 }
             }
         }
