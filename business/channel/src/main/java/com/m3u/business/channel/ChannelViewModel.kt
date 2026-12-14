@@ -44,7 +44,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -154,27 +153,14 @@ class ChannelViewModel @Inject constructor(
         playerManager.clearTrack(type)
     }
 
+    private val playbackLifecycle = ChannelPlaybackLifecycle(
+        playerManager = playerManager,
+        scope = viewModelScope,
+        stopDlnaSearch = ::stopDlnaSearch,
+    )
+
     // channel playing state
-    val playerState: StateFlow<PlayerState> = combine(
-        playerManager.player,
-        playerManager.playbackState,
-        playerManager.size,
-        playerManager.playbackException,
-        playerManager.isPlaying
-    ) { player, playState, videoSize, playbackException, isPlaying ->
-        PlayerState(
-            playState = playState,
-            videoSize = videoSize,
-            playerError = playbackException,
-            player = player,
-            isPlaying = isPlaying
-        )
-    }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = PlayerState()
-        )
+    val playerState: StateFlow<PlayerState> = playbackLifecycle.playerState
 
     private val _isDevicesVisible: MutableStateFlow<Boolean> = MutableStateFlow(false)
 
@@ -257,14 +243,19 @@ class ChannelViewModel @Inject constructor(
         }
     }
 
-    fun destroy() {
-        runCatching {
-            dlnaSearchJob?.cancel()
-            dlnaSearchJob = null
-            dlnaController.stopSearch()
+    private fun stopDlnaSearch() {
+        dlnaSearchJob?.cancel()
+        dlnaSearchJob = null
+        dlnaController.stopSearch()
+    }
 
-            playerManager.release()
-        }
+    fun destroy() {
+        playbackLifecycle.destroy()
+    }
+
+    override fun onCleared() {
+        playbackLifecycle.clear()
+        super.onCleared()
     }
 
     fun pauseOrContinue(isContinued: Boolean) {
