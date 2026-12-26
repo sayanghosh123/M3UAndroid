@@ -11,7 +11,6 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.AbstractComposeView
 import androidx.core.app.PictureInPictureModeChangedInfo
 import androidx.core.util.Consumer
 import androidx.lifecycle.Lifecycle
@@ -148,24 +147,9 @@ class PlayerActivity : AppCompatActivity() {
         removeOnPictureInPictureModeChangedListener(pipModeChangedListener)
         helper.onPipModeChanged = null
         isInPipMode = false
-        disposeComposeViews()
+        disposeAndDetachComposeViews(window?.decorView as? ViewGroup)
         viewModel.destroy()
         super.onDestroy()
-    }
-
-    private fun disposeComposeViews() {
-        val contentView = window?.decorView?.findViewById<ViewGroup>(android.R.id.content) ?: return
-        val composeViews = buildList {
-            for (index in 0 until contentView.childCount) {
-                val child = contentView.getChildAt(index)
-                if (child is AbstractComposeView) {
-                    add(child)
-                }
-            }
-        }
-        composeViews.forEach { composeView ->
-            composeView.disposeComposition()
-            contentView.removeView(composeView)
-        }
+        scrubDetachedComposeViewsForActivity(this)
     }
 }

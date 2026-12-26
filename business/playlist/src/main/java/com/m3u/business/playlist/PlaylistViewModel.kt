@@ -12,7 +12,6 @@ import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
@@ -26,6 +25,8 @@ import com.m3u.core.foundation.architecture.preferences.PreferencesKeys
 import com.m3u.core.foundation.architecture.preferences.Settings
 import com.m3u.core.foundation.architecture.preferences.flowOf
 import com.m3u.core.foundation.util.coroutine.flatmapCombined
+import com.m3u.core.foundation.util.paging.PagingSourceRegistry
+import com.m3u.core.foundation.util.paging.trackedPagerFlow
 import com.m3u.core.foundation.wrapper.Event
 import com.m3u.core.foundation.wrapper.Resource
 import com.m3u.core.foundation.wrapper.Sort
@@ -52,8 +53,12 @@ import com.m3u.data.service.PlayerManager
 import com.m3u.data.worker.SubscriptionWorker
 import com.m3u.data.worker.playlistWorkTag
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -487,6 +492,23 @@ class PlaylistViewModel @Inject constructor(
             started = SharingStarted.WhileSubscribed(5_000L)
         )
 
+    private val pagingSourceRegistry = PagingSourceRegistry()
+    private var activePagesScope: CoroutineScope? = null
+    private var activePagesRegistry: PagingSourceRegistry? = null
+
+    private fun replaceChannelPagesScope(): Pair<CoroutineScope, PagingSourceRegistry> {
+        activePagesScope?.cancel()
+        activePagesRegistry?.invalidateAll()
+        val parentJob = viewModelScope.coroutineContext[Job]
+        val scope = CoroutineScope(
+            viewModelScope.coroutineContext.minusKey(Job) + SupervisorJob(parentJob)
+        )
+        val batchRegistry = PagingSourceRegistry()
+        activePagesScope = scope
+        activePagesRegistry = batchRegistry
+        return scope to batchRegistry
+    }
+
     private val channelPages: StateFlow<Map<String, Flow<PagingData<Channel>>>> = combine(
         playlistUrl,
         playlist,
@@ -511,53 +533,16 @@ class PlaylistViewModel @Inject constructor(
             categories = categories,
         )
     }
-        .mapLatest { (playlistUrl, hiddenCategories, query, sort, kind, categories) ->
-            when {
-                query.isNotEmpty() -> {
-                    mapOf(
-                        GLOBAL_SEARCH_KEY to Pager(PagingConfig(15)) {
-                            channelRepository.searchByPlaylist(
-                                playlistUrl = playlistUrl,
-                                query = query,
-                                hiddenCategories = hiddenCategories,
-                                kind = kind,
-                            )
-                        }
-                            .flow
-                            .cachedIn(viewModelScope)
-                    )
-                }
-
-                sort == Sort.MIXED -> {
-                    mapOf(
-                        "" to Pager(PagingConfig(15)) {
-                            channelRepository.pagingAllByPlaylistUrl(
-                                playlistUrl,
-                                "",
-                                query,
-                                sort,
-                                kind,
-                            )
-                        }
-                            .flow
-                            .cachedIn(viewModelScope)
-                    )
-                }
-
-                else -> categories.associate { category ->
-                    category to Pager(PagingConfig(15)) {
-                        channelRepository.pagingAllByPlaylistUrl(
-                            playlistUrl,
-                            category,
-                            query,
-                            sort,
-                            kind,
-                        )
-                    }
-                        .flow
-                        .cachedIn(viewModelScope)
-                }
-            }
+        .distinctUntilChanged()
+        .mapLatest { parameters ->
+            val (cacheScope, batchRegistry) = replaceChannelPagesScope()
+            createPlaylistChannelPages(
+                channelRepository = channelRepository,
+                parameters = parameters,
+                cacheScope = cacheScope,
+                batchRegistry = batchRegistry,
+                viewModelRegistry = pagingSourceRegistry,
+            )
         }
         .stateIn(
             scope = viewModelScope,
@@ -579,18 +564,13 @@ class PlaylistViewModel @Inject constructor(
             started = SharingStarted.Lazily
         )
 
-    private fun Flow<PagingData<Channel>>.withProgrammes(
-        currentProgrammes: Map<String, Programme>
-    ): Flow<PagingData<ChannelWithProgramme>> {
-        return map { data ->
-            // Recreate the transform so paged channel items show refreshed programme metadata.
-            data.pagingMap { channel ->
-                ChannelWithProgramme(
-                    channel = channel,
-                    programme = channel.relationId?.let(currentProgrammes::get)
-                )
-            }
-        }
+    override fun onCleared() {
+        activePagesScope?.cancel()
+        activePagesScope = null
+        activePagesRegistry?.invalidateAll()
+        activePagesRegistry = null
+        pagingSourceRegistry.invalidateAll()
+        super.onCleared()
     }
 
     private fun <T> Flow<T>.debounceAfterFirst(timeout: Duration): Flow<T> = channelFlow {
@@ -674,4 +654,86 @@ class PlaylistViewModel @Inject constructor(
             // don't lose
             started = SharingStarted.Lazily
         )
+}
+
+internal fun createPlaylistChannelPages(
+    channelRepository: ChannelRepository,
+    parameters: PlaylistViewModel.ChannelParameters,
+    cacheScope: CoroutineScope,
+    batchRegistry: PagingSourceRegistry,
+    viewModelRegistry: PagingSourceRegistry,
+): Map<String, Flow<PagingData<Channel>>> {
+    val (playlistUrl, hiddenCategories, query, sort, kind, categories) = parameters
+    return when {
+        query.isNotEmpty() -> {
+            mapOf(
+                GLOBAL_SEARCH_KEY to trackedPagerFlow(
+                    config = PagingConfig(15),
+                    registry = viewModelRegistry,
+                    pagingSourceFactory = {
+                        batchRegistry.track(
+                            channelRepository.searchByPlaylist(
+                                playlistUrl = playlistUrl,
+                                query = query,
+                                hiddenCategories = hiddenCategories,
+                                kind = kind,
+                            )
+                        )
+                    },
+                ).cachedIn(cacheScope)
+            )
+        }
+
+        sort == Sort.MIXED -> {
+            mapOf(
+                "" to trackedPagerFlow(
+                    config = PagingConfig(15),
+                    registry = viewModelRegistry,
+                    pagingSourceFactory = {
+                        batchRegistry.track(
+                            channelRepository.pagingAllByPlaylistUrl(
+                                playlistUrl,
+                                "",
+                                query,
+                                sort,
+                                kind,
+                            )
+                        )
+                    },
+                ).cachedIn(cacheScope)
+            )
+        }
+
+        else -> categories.associate { category ->
+            category to trackedPagerFlow(
+                config = PagingConfig(15),
+                registry = viewModelRegistry,
+                pagingSourceFactory = {
+                    batchRegistry.track(
+                        channelRepository.pagingAllByPlaylistUrl(
+                            playlistUrl,
+                            category,
+                            query,
+                            sort,
+                            kind,
+                        )
+                    )
+                },
+            ).cachedIn(cacheScope)
+        }
+    }
+}
+
+private fun Flow<PagingData<Channel>>.withProgrammes(
+    currentProgrammes: Map<String, Programme>
+): Flow<PagingData<ChannelWithProgramme>> {
+    return map { data ->
+        // Recreate the transform so paged channel items show refreshed programme metadata.
+        data.pagingMap { channel ->
+            ChannelWithProgramme(
+                channel = channel,
+                programme = channel.relationId?.let(currentProgrammes::get)
+            )
+        }
+    }
 }

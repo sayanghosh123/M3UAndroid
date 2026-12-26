@@ -6,7 +6,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
@@ -15,6 +14,8 @@ import androidx.paging.insertHeaderItem
 import androidx.paging.map as pagingMap
 import androidx.work.WorkManager
 import com.m3u.business.playlist.ChannelWithProgramme
+import com.m3u.core.foundation.util.paging.PagingSourceRegistry
+import com.m3u.core.foundation.util.paging.trackedPagerFlow
 import com.m3u.data.api.TvApiDelegate
 import com.m3u.data.repository.channel.ChannelRepository
 import com.m3u.data.repository.extension.ExtensionContributionRepository
@@ -64,28 +65,18 @@ class AppViewModel @Inject constructor(
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.Eagerly, "")
 
+    private val pagingSourceRegistry = PagingSourceRegistry()
+
     private val localSearchResults: Flow<PagingData<ChannelWithProgramme>> = searchQueries
         .flatMapLatest { query ->
             if (query.isBlank()) {
                 flowOf(PagingData.empty())
             } else {
-                Pager(
-                    config = PagingConfig(
-                        pageSize = 20,
-                        enablePlaceholders = false,
-                        prefetchDistance = 5
-                    ),
-                    pagingSourceFactory = { channelRepository.search(query) }
+                createLocalSearchPagerFlow(
+                    channelRepository = channelRepository,
+                    query = query,
+                    registry = pagingSourceRegistry,
                 )
-                    .flow
-                    .map { data ->
-                        data.pagingMap { channel ->
-                            ChannelWithProgramme(
-                                channel = channel,
-                                programme = null
-                            )
-                        }
-                    }
             }
         }
         // Cache before the combine below, not after.
@@ -199,9 +190,37 @@ class AppViewModel @Inject constructor(
         viewModelScope.launch { tvApi.remoteDirection(direction.value) }
     }
 
+    override fun onCleared() {
+        connectToTvJob?.cancel()
+        connectToTvJob = null
+        pagingSourceRegistry.invalidateAll()
+        super.onCleared()
+    }
+
     private companion object {
         const val SEARCH_DEBOUNCE_MILLIS = 300L
         const val SEARCH_RESULT_LIMIT = 50
+    }
+}
+
+internal fun createLocalSearchPagerFlow(
+    channelRepository: ChannelRepository,
+    query: String,
+    registry: PagingSourceRegistry,
+): Flow<PagingData<ChannelWithProgramme>> = trackedPagerFlow(
+    config = PagingConfig(
+        pageSize = 20,
+        enablePlaceholders = false,
+        prefetchDistance = 5,
+    ),
+    registry = registry,
+    pagingSourceFactory = { channelRepository.search(query) },
+).map { data ->
+    data.pagingMap { channel ->
+        ChannelWithProgramme(
+            channel = channel,
+            programme = null,
+        )
     }
 }
 
