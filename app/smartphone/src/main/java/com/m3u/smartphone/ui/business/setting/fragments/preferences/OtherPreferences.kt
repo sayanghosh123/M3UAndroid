@@ -1,8 +1,12 @@
 package com.m3u.smartphone.ui.business.setting.fragments.preferences
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import android.widget.Toast
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
@@ -44,10 +48,17 @@ internal fun OtherPreferences(
                 context.startActivity(intent)
             }
         )
+        val versionText = "$versionName ($versionCode)"
         Preference(
             title = stringResource(string.feat_setting_app_version).title(),
-            content = "$versionName ($versionCode)",
+            content = versionText,
             icon = Icons.Rounded.Info,
+            onClick = {
+                val clipboard =
+                    context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("App Version", versionText))
+                Toast.makeText(context, "Copied: $versionText", Toast.LENGTH_SHORT).show()
+            }
         )
         Preference(
             title = stringResource(string.feat_setting_source_code).title(),
