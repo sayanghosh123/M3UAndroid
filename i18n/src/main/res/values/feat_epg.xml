@@ -18,6 +18,11 @@
     <string name="feat_epg_preset_tennis">Tennis</string>
     <string name="feat_epg_preset_cricket">Cricket</string>
     <string name="feat_epg_sports_live_badge">LIVE</string>
+    <string name="feat_epg_sports_unverified_badge">Unverified</string>
+    <string name="feat_epg_sports_channel_badge">Channel</string>
+    <string name="feat_epg_sports_section_channels">Sports channels</string>
+    <string name="feat_epg_sports_refresh_schedule">Refresh live schedule</string>
+    <string name="feat_epg_sports_schedule_unavailable">Schedule unavailable — showing unverified channels</string>
     <string name="feat_epg_sports_unscheduled">Live channel</string>
     <string name="feat_epg_sports_sources_count">%d feeds</string>
     <string name="feat_epg_sports_cast">Cast to TV</string>

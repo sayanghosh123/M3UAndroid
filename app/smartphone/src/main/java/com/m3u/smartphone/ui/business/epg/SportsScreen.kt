@@ -22,8 +22,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.CastConnected
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SportsSoccer
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.CircularProgressIndicator
@@ -60,7 +62,9 @@ import androidx.mediarouter.app.MediaRouteButton
 import com.google.android.gms.cast.framework.CastButtonFactory
 import com.m3u.core.foundation.util.context.toast
 import com.m3u.data.repository.programme.CuratedMatch
+import com.m3u.data.repository.programme.MatchBadge
 import com.m3u.data.repository.programme.MatchBroadcastSource
+import com.m3u.data.repository.programme.ScheduleFetchStatus
 import com.m3u.data.repository.programme.SportPreset
 import com.m3u.data.service.MediaCommand
 import com.m3u.i18n.R
@@ -84,6 +88,7 @@ fun SportsRoute(
     val mode by viewModel.mode.collectAsStateWithLifecycle()
     val preset by viewModel.preset.collectAsStateWithLifecycle()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val isRefreshingSchedule by viewModel.isRefreshingSchedule.collectAsStateWithLifecycle()
     val selectedChannelByMatch by viewModel.selectedChannelByMatch.collectAsStateWithLifecycle()
     val castState by viewModel.castState.collectAsStateWithLifecycle()
 
@@ -123,6 +128,8 @@ fun SportsRoute(
             mode = mode,
             preset = preset,
             isLoading = uiState.isLoading,
+            scheduleStatus = uiState.scheduleStatus,
+            isRefreshingSchedule = isRefreshingSchedule,
             matches = uiState.matches,
             selectedChannelByMatch = selectedChannelByMatch,
             castState = castState,
@@ -130,6 +137,7 @@ fun SportsRoute(
             onModeChanged = { viewModel.mode.value = it },
             onPresetChanged = { viewModel.preset.value = it },
             onSourceSelected = viewModel::selectSource,
+            onRefreshSchedule = viewModel::refreshSchedule,
             onImport = { importLauncher.launch(arrayOf("application/json", "text/json")) },
             onClear = {
                 scope.launch {
@@ -173,6 +181,8 @@ private fun SportsScreen(
     mode: SportsTimeMode,
     preset: SportPreset,
     isLoading: Boolean,
+    scheduleStatus: ScheduleFetchStatus,
+    isRefreshingSchedule: Boolean,
     matches: List<CuratedMatch>,
     selectedChannelByMatch: Map<String, Int>,
     castState: GoogleCastSessionState,
@@ -180,6 +190,7 @@ private fun SportsScreen(
     onModeChanged: (SportsTimeMode) -> Unit,
     onPresetChanged: (SportPreset) -> Unit,
     onSourceSelected: (matchId: String, channelId: Int) -> Unit,
+    onRefreshSchedule: () -> Unit,
     onImport: () -> Unit,
     onClear: () -> Unit,
     onWatch: (MatchBroadcastSource) -> Unit,
@@ -188,6 +199,9 @@ private fun SportsScreen(
     modifier: Modifier = Modifier,
 ) {
     val spacing = LocalSpacing.current
+    val (linearChannels, fixtureMatches) = remember(matches) {
+        matches.partition { it.isLinearChannel }
+    }
     Column(
         verticalArrangement = Arrangement.spacedBy(spacing.small),
         modifier = modifier
@@ -211,6 +225,22 @@ private fun SportsScreen(
                 label = { Text(stringResource(R.string.feat_epg_sports_soon)) },
             )
             Spacer(modifier = Modifier.weight(1f))
+            IconButton(
+                onClick = onRefreshSchedule,
+                enabled = !isRefreshingSchedule,
+            ) {
+                if (isRefreshingSchedule) {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(18.dp),
+                    )
+                } else {
+                    Icon(
+                        Icons.Rounded.Refresh,
+                        contentDescription = stringResource(R.string.feat_epg_sports_refresh_schedule),
+                    )
+                }
+            }
             IconButton(onClick = onImport) {
                 Icon(
                     Icons.Rounded.UploadFile,
@@ -238,6 +268,35 @@ private fun SportsScreen(
                     onClick = { onPresetChanged(currentPreset) },
                     label = { Text(stringResource(currentPreset.labelRes())) },
                 )
+            }
+        }
+
+        if (!isLoading && scheduleStatus == ScheduleFetchStatus.UNAVAILABLE) {
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(spacing.small),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(
+                        horizontal = spacing.medium,
+                        vertical = spacing.small,
+                    ),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CloudOff,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.feat_epg_sports_schedule_unavailable),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                }
             }
         }
 
@@ -287,7 +346,7 @@ private fun SportsScreen(
                         .fillMaxWidth()
                         .weight(1f),
                 ) {
-                    items(matches, key = { it.id }) { match ->
+                    items(fixtureMatches, key = { it.id }) { match ->
                         val selectedChannelId = selectedChannelByMatch[match.id]
                         val activeSource = match.sources.firstOrNull { it.channelId == selectedChannelId }
                             ?: match.sources.first()
@@ -302,6 +361,34 @@ private fun SportsScreen(
                             onOpenExternal = { onOpenExternal(activeSource) },
                             onCast = { onCast(activeSource) },
                         )
+                    }
+
+                    if (linearChannels.isNotEmpty()) {
+                        item(key = "section:sports_channels") {
+                            Text(
+                                text = stringResource(R.string.feat_epg_sports_section_channels),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = spacing.small),
+                            )
+                        }
+                        items(linearChannels, key = { it.id }) { match ->
+                            val selectedChannelId = selectedChannelByMatch[match.id]
+                            val activeSource = match.sources.firstOrNull { it.channelId == selectedChannelId }
+                                ?: match.sources.first()
+                            CuratedMatchCard(
+                                match = match,
+                                selectedSource = activeSource,
+                                castConnected = castState.isConnected,
+                                onSelectSource = { source ->
+                                    onSourceSelected(match.id, source.channelId)
+                                },
+                                onWatch = { onWatch(activeSource) },
+                                onOpenExternal = { onOpenExternal(activeSource) },
+                                onCast = { onCast(activeSource) },
+                            )
+                        }
                     }
                 }
             }
@@ -347,29 +434,58 @@ private fun CuratedMatchCard(
                     horizontalArrangement = Arrangement.spacedBy(spacing.extraSmall),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (match.isLive) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.errorContainer,
-                            shape = RoundedCornerShape(6.dp),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.feat_epg_sports_live_badge),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            )
+                    when (match.badge) {
+                        MatchBadge.LIVE -> {
+                            Surface(
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                shape = RoundedCornerShape(6.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.feat_epg_sports_live_badge),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
                         }
+                        MatchBadge.UNVERIFIED -> {
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                shape = RoundedCornerShape(6.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.feat_epg_sports_unverified_badge),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                        MatchBadge.CHANNEL -> {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                shape = RoundedCornerShape(6.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.feat_epg_sports_channel_badge),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                        MatchBadge.SCHEDULED -> Unit
                     }
-                    Text(
-                        text = if (match.start > 0L) {
-                            formatTimeRange(match.start, match.end)
-                        } else {
-                            stringResource(R.string.feat_epg_sports_unscheduled)
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    if (match.start > 0L) {
+                        Text(
+                            text = formatTimeRange(match.start, match.end),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
 
