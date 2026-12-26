@@ -32,6 +32,14 @@ interface ProgrammeRepository {
         upcomingOnly: Boolean,
     ): Flow<List<CuratedMatch>>
 
+    fun observeSportsMatches(
+        clock: Flow<Long>,
+        windowDurationMs: Long,
+        preset: Flow<SportPreset>,
+        includeLiveUnscheduledChannels: Boolean,
+        upcomingOnly: Boolean,
+    ): Flow<List<CuratedMatch>>
+
     fun observeProgrammeRange(
         playlistUrl: String,
         relationId: String

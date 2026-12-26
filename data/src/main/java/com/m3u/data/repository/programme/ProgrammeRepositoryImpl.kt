@@ -12,9 +12,12 @@ import com.m3u.data.database.dao.ChannelDao
 import com.m3u.data.database.dao.CuratedEventDao
 import com.m3u.data.database.dao.PlaylistDao
 import com.m3u.data.database.dao.ProgrammeDao
+import com.m3u.data.database.model.CuratedEventResult
 import com.m3u.data.database.model.Programme
 import com.m3u.data.database.model.ProgrammeRange
 import com.m3u.data.database.model.ProgrammeSearchResult
+import com.m3u.data.database.model.SportsChannelCandidate
+import com.m3u.data.database.model.SportsProgrammeCandidate
 import com.m3u.data.database.model.epgUrlsOrXtreamXmlUrl
 import com.m3u.data.parser.epg.EpgParser
 import com.m3u.data.parser.epg.EpgProgramme
@@ -37,6 +40,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNot
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -119,7 +123,8 @@ internal class ProgrammeRepositoryImpl @Inject constructor(
         },
         curatedEventDao.observeInWindow(windowStart, windowEnd),
     ) { programmes, sportsChannels, curatedEvents ->
-        SportsMatchCuration.curateMatches(
+        val startedAtNs = System.nanoTime()
+        val matches = SportsMatchCuration.curateMatches(
             programmes = programmes,
             sportsChannels = sportsChannels,
             curatedEvents = curatedEvents,
@@ -128,7 +133,50 @@ internal class ProgrammeRepositoryImpl @Inject constructor(
             includeLiveUnscheduledChannels = includeLiveUnscheduledChannels,
             upcomingOnly = upcomingOnly,
         )
+        val elapsedMs = (System.nanoTime() - startedAtNs) / 1_000_000L
+        timber.i(
+            "observeSportsMatches preset=%s upcomingOnly=%s includeUnscheduled=%s programmes=%d sportsChannels=%d curatedEvents=%d curatedMatches=%d elapsedMs=%d",
+            preset.id,
+            upcomingOnly,
+            includeLiveUnscheduledChannels,
+            programmes.size,
+            sportsChannels.size,
+            curatedEvents.size,
+            matches.size,
+            elapsedMs,
+        )
+        matches
     }.flowOn(Dispatchers.Default)
+
+    override fun observeSportsMatches(
+        clock: Flow<Long>,
+        windowDurationMs: Long,
+        preset: Flow<SportPreset>,
+        includeLiveUnscheduledChannels: Boolean,
+        upcomingOnly: Boolean,
+    ): Flow<List<CuratedMatch>> = observeReactiveSportsMatches(
+        clock = clock,
+        windowDurationMs = windowDurationMs,
+        preset = preset,
+        includeLiveUnscheduledChannels = includeLiveUnscheduledChannels,
+        upcomingOnly = upcomingOnly,
+        observeProgrammesInWindow = programmeDao::observeSportsProgrammesInWindow,
+        observeCuratedEventsInWindow = curatedEventDao::observeInWindow,
+        observeSportsChannels = channelDao::observeSportsChannelCandidates,
+        onCurated = { currentPreset, programmesCount, sportsChannelsCount, curatedEventsCount, curatedMatchesCount, elapsedMs ->
+            timber.i(
+                "observeSportsMatches preset=%s upcomingOnly=%s includeUnscheduled=%s programmes=%d sportsChannels=%d curatedEvents=%d curatedMatches=%d elapsedMs=%d",
+                currentPreset.id,
+                upcomingOnly,
+                includeLiveUnscheduledChannels,
+                programmesCount,
+                sportsChannelsCount,
+                curatedEventsCount,
+                curatedMatchesCount,
+                elapsedMs,
+            )
+        },
+    ).flowOn(Dispatchers.Default)
 
     override fun observeProgrammeRange(
         playlistUrl: String,
@@ -360,5 +408,81 @@ internal class ProgrammeRepositoryImpl @Inject constructor(
             encodeDefaults = true
             ignoreUnknownKeys = false
         }
+    }
+}
+
+private const val SPORTS_WINDOW_BUCKET_MS = 15L * 60L * 1000L
+
+internal fun observeReactiveSportsMatches(
+    clock: Flow<Long>,
+    windowDurationMs: Long,
+    preset: Flow<SportPreset>,
+    includeLiveUnscheduledChannels: Boolean,
+    upcomingOnly: Boolean,
+    observeProgrammesInWindow: (Long, Long) -> Flow<List<SportsProgrammeCandidate>>,
+    observeCuratedEventsInWindow: (Long, Long) -> Flow<List<CuratedEventResult>>,
+    observeSportsChannels: () -> Flow<List<SportsChannelCandidate>>,
+    onCurated: (
+        preset: SportPreset,
+        programmesCount: Int,
+        sportsChannelsCount: Int,
+        curatedEventsCount: Int,
+        curatedMatchesCount: Int,
+        elapsedMs: Long,
+    ) -> Unit = { _, _, _, _, _, _ -> },
+): Flow<List<CuratedMatch>> {
+    val sportsChannelsFlow = if (includeLiveUnscheduledChannels && !upcomingOnly) {
+        observeSportsChannels()
+    } else {
+        flowOf(emptyList())
+    }
+
+    val windowedSourcesFlow = clock
+        .map { now -> now / SPORTS_WINDOW_BUCKET_MS }
+        .distinctUntilChanged()
+        .flatMapLatest { bucket ->
+            val bucketStart = bucket * SPORTS_WINDOW_BUCKET_MS
+            val bucketEnd = bucketStart + windowDurationMs + SPORTS_WINDOW_BUCKET_MS
+            combine(
+                observeProgrammesInWindow(bucketStart, bucketEnd),
+                observeCuratedEventsInWindow(bucketStart, bucketEnd),
+            ) { programmes, curatedEvents ->
+                programmes to curatedEvents
+            }
+        }
+
+    return combine(
+        windowedSourcesFlow,
+        sportsChannelsFlow,
+        clock,
+        preset,
+    ) { (programmes, curatedEvents), sportsChannels, now, currentPreset ->
+        val startedAtNs = System.nanoTime()
+        val windowEnd = now + windowDurationMs
+        val activeProgrammes = programmes.filter { candidate ->
+            candidate.programme.start <= windowEnd && candidate.programme.end >= now
+        }
+        val activeCuratedEvents = curatedEvents.filter { curated ->
+            curated.event.start <= windowEnd && curated.event.end >= now
+        }
+        val matches = SportsMatchCuration.curateMatches(
+            programmes = activeProgrammes,
+            sportsChannels = sportsChannels,
+            curatedEvents = activeCuratedEvents,
+            preset = currentPreset,
+            now = now,
+            includeLiveUnscheduledChannels = includeLiveUnscheduledChannels,
+            upcomingOnly = upcomingOnly,
+        )
+        val elapsedMs = (System.nanoTime() - startedAtNs) / 1_000_000L
+        onCurated(
+            currentPreset,
+            activeProgrammes.size,
+            sportsChannels.size,
+            activeCuratedEvents.size,
+            matches.size,
+            elapsedMs,
+        )
+        matches
     }
 }
