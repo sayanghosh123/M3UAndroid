@@ -825,6 +825,16 @@ class TvHomeViewModel @Inject constructor(
     private fun Map<Playlist, Int>.countFor(url: String): Int? =
         entries.firstOrNull { it.key.url == url }?.value
 
+    override fun onCleared() {
+        loadChannelsJob?.cancel()
+        providerDiscoveryJob?.cancel()
+        providerReauthenticationJob?.cancel()
+        providerSubscriptionJob?.cancel()
+        extensionSettingsLoadJob?.cancel()
+        playerManager.release()
+        super.onCleared()
+    }
+
     private companion object {
         const val TV_SETTINGS_SURFACE = "tv"
     }

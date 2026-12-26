@@ -44,6 +44,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.mediarouter.app.MediaRouteButton
+import androidx.mediarouter.media.MediaRouteSelector
 import androidx.paging.compose.collectAsLazyPagingItems
 import com.google.android.gms.cast.framework.CastButtonFactory
 import com.google.accompanist.permissions.rememberPermissionState
@@ -405,11 +406,14 @@ private fun GoogleCastRoutePickerBridge(
     AndroidView(
         factory = { context ->
             MediaRouteButton(context).apply {
-                CastButtonFactory.setUpMediaRouteButton(context, this)
+                CastButtonFactory.setUpMediaRouteButton(context.applicationContext, this)
                 onReady { performClick() }
             }
         },
-        onRelease = { onRelease() },
+        onRelease = { button ->
+            button.routeSelector = MediaRouteSelector.EMPTY
+            onRelease()
+        },
         modifier = modifier
     )
 }

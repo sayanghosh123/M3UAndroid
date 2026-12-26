@@ -84,6 +84,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -125,8 +126,8 @@ class PlayerManagerImpl @Inject constructor(
     private val failureCounter: PlaybackFailureCounter,
 ) : PlayerManager, MediaSession.Callback {
     private val timber = Timber.tag("PlayerManagerImpl")
-    private val mainCoroutineScope = CoroutineScope(Dispatchers.Main)
-    private val ioCoroutineScope = CoroutineScope(Dispatchers.IO)
+    private val mainCoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val ioCoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val channelPreferenceProvider = ChannelPreferenceProvider(
         directory = context.cacheDir.resolve("channel-preferences"),
@@ -143,8 +144,13 @@ class PlayerManagerImpl @Inject constructor(
     private val providerSessionState = ProviderPlaybackSessionState()
     private val providerSessionCloseQueue = ProviderSessionCloseQueue(ioCoroutineScope)
     private val playerLifecycleLock = Any()
-    private var activePlayerListener: Player.Listener? = null
-    private var activePlayerGeneration: Long? = null
+    private val activePlayerSlot = ActivePlayerSlot<ExoPlayer, Player.Listener, MediaExtractorCompat>(
+        playerFlow = player,
+        removeListener = { activePlayer, listener -> activePlayer.removeListener(listener) },
+        stopPlayer = { activePlayer -> activePlayer.stop() },
+        releasePlayer = { activePlayer -> activePlayer.release() },
+        releaseExtractor = { mediaExtractor -> mediaExtractor.release() },
+    )
     private var activeUserAgent: String? = null
     private var activeRequestHeaders: Map<String, String> = emptyMap()
     private var activeProviderPlayback = false
@@ -153,6 +159,7 @@ class PlayerManagerImpl @Inject constructor(
     private var transientRetryAttempt = 0
     private var behindLiveWindowAttempts = 0
     private var reconnectRetryJob: Job? = null
+    private var restoreContinueWatchingJob: Job? = null
 
     private fun defaultUserAgent(): String = PlaybackResilience.DEFAULT_USER_AGENT
 
@@ -368,7 +375,6 @@ class PlayerManagerImpl @Inject constructor(
         }
     }
 
-    private var extractor: MediaExtractorCompat? = null
     private suspend fun tryPlay(
         generation: Long,
         url: String = chain.url,
@@ -482,12 +488,15 @@ class PlayerManagerImpl @Inject constructor(
             mediaExtractor = mediaExtractor,
             tunneling = tunneling,
         ) ?: return
-        mainCoroutineScope.launch {
-            if (!providerSessionState.isCurrent(generation)) return@launch
-            if (applyContinueWatching) {
-                restoreContinueWatching(preparedPlayer, url)
-            } else {
-                cwPosition.emit(-1L)
+        synchronized(playerLifecycleLock) {
+            restoreContinueWatchingJob?.cancel()
+            restoreContinueWatchingJob = mainCoroutineScope.launch {
+                if (!providerSessionState.isCurrent(generation)) return@launch
+                if (applyContinueWatching) {
+                    restoreContinueWatching(generation, preparedPlayer, url)
+                } else {
+                    cwPosition.emit(-1L)
+                }
             }
         }
     }
@@ -546,10 +555,11 @@ class PlayerManagerImpl @Inject constructor(
         synchronized(playerLifecycleLock) {
             reconnectRetryJob?.cancel()
             reconnectRetryJob = null
+            restoreContinueWatchingJob?.cancel()
+            restoreContinueWatchingJob = null
             preferSoftwareDecoder = false
             transientRetryAttempt = 0
             behindLiveWindowAttempts = 0
-            extractor = null
             activeUserAgent = null
             activeRequestHeaders = emptyMap()
             activeProviderPlayback = false
@@ -561,20 +571,11 @@ class PlayerManagerImpl @Inject constructor(
             playbackException.value = null
             tracksGroups.value = emptyList()
             telemetrySnapshot.value = PlayerTelemetrySnapshot()
+            cwPosition.resetReplayCache()
             chain = MimetypeChain.Unsupported("")
-            releaseActivePlayerInstanceLocked()
+            runCatching { activePlayerSlot.releaseActive() }
+                .onFailure { exception -> timber.w(exception, "Failed to release active player") }
         }
-    }
-
-    private fun releaseActivePlayerInstanceLocked() {
-        player.value?.let { activePlayer ->
-            activePlayerListener?.let(activePlayer::removeListener)
-            activePlayer.stop()
-            activePlayer.release()
-        }
-        activePlayerListener = null
-        activePlayerGeneration = null
-        player.value = null
     }
 
     override fun clearCache() {
@@ -697,33 +698,27 @@ class PlayerManagerImpl @Inject constructor(
         mediaSource: MediaSource,
         mediaExtractor: MediaExtractorCompat,
         tunneling: Boolean,
-    ): ExoPlayer? {
-        var result: ExoPlayer? = null
-        providerSessionState.runIfCurrent(generation) {
-            synchronized(playerLifecycleLock) {
-                val preparedPlayer = player.value ?: run {
-                    val listener = createPlayerListener(generation)
-                    createPlayer(
-                        mediaSourceFactory = mediaSourceFactory,
-                        tunneling = tunneling,
-                        listener = listener,
-                    ).also { createdPlayer ->
-                        timber.d("player instance updated")
-                        activePlayerListener = listener
-                        activePlayerGeneration = generation
-                        player.value = createdPlayer
-                    }
-                }
-                if (activePlayerGeneration == generation) {
-                    extractor = mediaExtractor
-                    preparedPlayer.setMediaSource(mediaSource)
-                    preparedPlayer.prepare()
-                    result = preparedPlayer
-                }
+    ): ExoPlayer? = activePlayerSlot.prepare(
+        generation = generation,
+        runIfCurrent = { targetGeneration, action ->
+            providerSessionState.runIfCurrent(targetGeneration, action)
+        },
+        createListener = ::createPlayerListener,
+        createPlayer = { listener ->
+            createPlayer(
+                mediaSourceFactory = mediaSourceFactory,
+                tunneling = tunneling,
+                listener = listener,
+            ).also {
+                timber.d("player instance updated")
             }
-        }
-        return result
-    }
+        },
+        extractor = mediaExtractor,
+        onPrepared = { preparedPlayer ->
+            preparedPlayer.setMediaSource(mediaSource)
+            preparedPlayer.prepare()
+        },
+    )
 
     private fun createPlayerListener(generation: Long): Player.Listener =
         object : Player.Listener {
@@ -922,7 +917,8 @@ class PlayerManagerImpl @Inject constructor(
                     )
                     preferSoftwareDecoder = true
                     synchronized(playerLifecycleLock) {
-                        releaseActivePlayerInstanceLocked()
+                        runCatching { activePlayerSlot.releaseActive() }
+                            .onFailure { timber.w(it, "Failed to release active player") }
                     }
                     mainCoroutineScope.launch {
                         if (!providerSessionState.isCurrent(generation)) return@launch
@@ -1092,9 +1088,7 @@ class PlayerManagerImpl @Inject constructor(
     }
 
     private fun playerForGeneration(generation: Long): ExoPlayer? =
-        synchronized(playerLifecycleLock) {
-            player.value.takeIf { activePlayerGeneration == generation }
-        }
+        activePlayerSlot.playerForGeneration(generation)
 
     override fun pauseOrContinue(value: Boolean) {
         player.value?.apply {
@@ -1337,13 +1331,19 @@ class PlayerManagerImpl @Inject constructor(
             }
     }
 
-    private suspend fun restoreContinueWatching(player: Player, channelUrl: String) {
+    private suspend fun restoreContinueWatching(
+        generation: Long,
+        player: Player,
+        channelUrl: String,
+    ) {
         val channelPreference = getChannelPreference(channelUrl)
+        if (!providerSessionState.isCurrent(generation)) return
         val cachedCwPosition = channelPreference?.cwPosition?.takeIf { it != -1L } ?: run {
             cwPosition.emit(-1L)
             return
         }
         withContext(Dispatchers.Main) {
+            if (!providerSessionState.isCurrent(generation)) return@withContext
             if (continueWatchingCondition.isRestoringSupported(player)) {
                 timber.d("restoreContinueWatching, $cachedCwPosition")
                 cwPosition.emit(cachedCwPosition)
