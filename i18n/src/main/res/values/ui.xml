@@ -118,4 +118,14 @@
         <item quantity="other">%1$d days</item>
     </plurals>
     <string name="ui_never">Never</string>
+    <string name="ui_search_language_filter_all">All</string>
+    <string name="ui_search_language_filter_preferred_any">%1$s audio/subs</string>
+    <string name="ui_search_language_filter_audio_only">%1$s audio</string>
+    <string name="ui_search_language_filter_subs_only">%1$s subs</string>
+    <string name="ui_search_language_filter_include_untagged">Include untagged</string>
+    <string name="ui_language_badge_audio">Audio: %1$s</string>
+    <string name="ui_language_badge_subs">Subs: %1$s</string>
+    <string name="ui_language_badge_tag">Tag: %1$s</string>
+    <string name="ui_language_badge_multi">Multi</string>
+    <string name="ui_language_badge_separator"> · </string>
 </resources>

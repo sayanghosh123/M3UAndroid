@@ -7,6 +7,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.m3u.data.database.dao.ChannelDao
+import com.m3u.data.database.dao.ChannelMediaTracksDao
 import com.m3u.data.database.dao.ColorSchemeDao
 import com.m3u.data.database.dao.CuratedEventDao
 import com.m3u.data.database.dao.EpisodeDao
@@ -59,6 +60,12 @@ internal object DatabaseModule {
     fun provideChannelDao(
         database: M3UDatabase
     ): ChannelDao = database.channelDao()
+
+    @Provides
+    @Singleton
+    fun provideChannelMediaTracksDao(
+        database: M3UDatabase
+    ): ChannelMediaTracksDao = database.channelMediaTracksDao()
 
     @Provides
     @Singleton

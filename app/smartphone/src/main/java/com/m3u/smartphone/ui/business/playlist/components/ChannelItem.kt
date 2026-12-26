@@ -19,6 +19,7 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -52,6 +53,7 @@ import com.m3u.data.database.model.Channel
 import com.m3u.data.database.model.Programme
 import com.m3u.i18n.R.string
 import com.m3u.smartphone.TimeUtils.formatEOrSh
+import com.m3u.smartphone.ui.LanguageBadgeDisplay
 import com.m3u.core.foundation.ui.composableOf
 import com.m3u.smartphone.ui.material.model.LocalSpacing
 import com.m3u.core.foundation.components.AbsoluteSmoothCornerShape
@@ -76,6 +78,7 @@ internal fun ChannelItem(
     modifier: Modifier = Modifier,
     isVodOrSeriesPlaylist: Boolean = true,
     viewMode: VodPlaylistViewMode = VodPlaylistViewMode.POSTERS,
+    languageBadge: LanguageBadgeDisplay? = null,
 ) {
     val context = LocalContext.current
     val spacing = LocalSpacing.current
@@ -187,6 +190,14 @@ internal fun ChannelItem(
                         },
                         modifier = Modifier.fillMaxWidth()
                     )
+                    if (languageBadge != null) {
+                        LanguageBadgeChip(
+                            badge = languageBadge,
+                            modifier = Modifier
+                                .padding(spacing.small)
+                                .align(Alignment.TopStart),
+                        )
+                    }
                     if (favourite) {
                         Box(
                             modifier = Modifier
@@ -226,12 +237,19 @@ internal fun ChannelItem(
                                 .clip(AbsoluteSmoothCornerShape(spacing.small, 65))
                         )
                     },
-                    supportingContent = composableOf(supportingText != null) {
-                        Text(
-                            text = supportingText.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = LocalContentColor.current.copy(0.68f),
-                        )
+                    supportingContent = composableOf(supportingText != null || languageBadge != null) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (supportingText != null) {
+                                Text(
+                                    text = supportingText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = LocalContentColor.current.copy(0.68f),
+                                )
+                            }
+                            if (languageBadge != null) {
+                                LanguageBadgeChip(badge = languageBadge)
+                            }
+                        }
                     },
                     trailingContent = star,
                     colors = ListItemDefaults.colors(Color.Transparent),
@@ -264,23 +282,28 @@ internal fun ChannelItem(
                         )
                     },
                     supportingContent = {
-                        when {
-                            recentlyText != null -> {
-                                Text(
-                                    text = recentlyText,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = LocalContentColor.current.copy(0.56f)
-                                )
-                            }
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            when {
+                                recentlyText != null -> {
+                                    Text(
+                                        text = recentlyText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = LocalContentColor.current.copy(0.56f)
+                                    )
+                                }
 
-                            programme != null -> {
-                                Text(
-                                    text = programme.readText(),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = LocalContentColor.current.copy(0.56f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                programme != null -> {
+                                    Text(
+                                        text = programme.readText(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = LocalContentColor.current.copy(0.56f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            if (languageBadge != null) {
+                                LanguageBadgeChip(badge = languageBadge)
                             }
                         }
                     },
@@ -295,6 +318,37 @@ internal fun ChannelItem(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun LanguageBadgeChip(
+    badge: LanguageBadgeDisplay,
+    modifier: Modifier = Modifier,
+) {
+    val containerColor = if (badge.verified) {
+        MaterialTheme.colorScheme.secondaryContainer
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant
+    }
+    val contentColor = if (badge.verified) {
+        MaterialTheme.colorScheme.onSecondaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Surface(
+        color = containerColor,
+        contentColor = contentColor,
+        shape = AbsoluteSmoothCornerShape(6.dp, 65),
+        modifier = modifier,
+    ) {
+        Text(
+            text = badge.label,
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+        )
     }
 }
 

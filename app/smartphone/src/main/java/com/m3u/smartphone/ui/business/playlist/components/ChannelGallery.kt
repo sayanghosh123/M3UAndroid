@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -31,6 +32,7 @@ import com.m3u.core.foundation.architecture.preferences.PreferencesKeys
 import com.m3u.core.foundation.architecture.preferences.VodPlaylistViewMode
 import com.m3u.core.foundation.architecture.preferences.preferenceOf
 import com.m3u.core.foundation.components.CircularProgressIndicator
+import com.m3u.smartphone.ui.LanguageBadgeDisplay
 import com.m3u.smartphone.ui.material.ktx.plus
 import com.m3u.smartphone.ui.material.model.LocalSpacing
 import kotlinx.coroutines.delay
@@ -51,7 +53,9 @@ internal fun ChannelGallery(
     syncThumbnail: suspend (channelUrl: String) -> Uri?,
     modifier: Modifier = Modifier,
     viewMode: VodPlaylistViewMode = VodPlaylistViewMode.POSTERS,
-    contentPadding: PaddingValues = PaddingValues(0.dp)
+    contentPadding: PaddingValues = PaddingValues(0.dp),
+    languageBadgeProvider: ((Channel) -> LanguageBadgeDisplay?)? = null,
+    onVisibleChannelsChanged: ((List<Channel>) -> Unit)? = null,
 ) {
     val spacing = LocalSpacing.current
 
@@ -72,6 +76,21 @@ internal fun ChannelGallery(
 
     val currentReloadThumbnail by rememberUpdatedState(reloadThumbnail)
     val currentSyncThumbnail by rememberUpdatedState(syncThumbnail)
+    val currentOnVisibleChannelsChanged by rememberUpdatedState(onVisibleChannelsChanged)
+
+    if (onVisibleChannelsChanged != null) {
+        val visibleSnapshotKeys = channels.itemSnapshotList.items
+            .take(15)
+            .map { it.channel.url }
+        LaunchedEffect(visibleSnapshotKeys) {
+            val visibleChannels = channels.itemSnapshotList.items
+                .take(15)
+                .map { it.channel }
+            if (visibleChannels.isNotEmpty()) {
+                currentOnVisibleChannelsChanged?.invoke(visibleChannels)
+            }
+        }
+    }
 
     Row(
         modifier = modifier
@@ -120,6 +139,7 @@ internal fun ChannelGallery(
                         zapping = zapping == channel,
                         isVodOrSeriesPlaylist = isVodOrSeriesPlaylist,
                         viewMode = viewMode,
+                        languageBadge = languageBadgeProvider?.invoke(channel),
                         onClick = { onClick(channel) },
                         onLongClick = { onLongClick(channel) },
                         modifier = Modifier.fillMaxWidth()

@@ -15,6 +15,7 @@ import com.m3u.core.foundation.architecture.preferences.PreferencesKeys
 import com.m3u.data.api.ApiModule
 import com.m3u.data.database.M3UDatabase
 import com.m3u.data.database.dao.ChannelDao
+import com.m3u.data.database.dao.ChannelMediaTracksDao
 import com.m3u.data.database.dao.ColorSchemeDao
 import com.m3u.data.database.dao.CuratedEventDao
 import com.m3u.data.database.dao.EpisodeDao
@@ -1126,6 +1127,7 @@ class PlaylistEmptyRefreshGuardTest {
         override fun providerDao(): ProviderDao = unsupportedProxy()
         override fun curatedEventDao(): CuratedEventDao = unsupportedProxy()
         override fun watchHistoryDao(): WatchHistoryDao = unsupportedProxy()
+        override fun channelMediaTracksDao(): ChannelMediaTracksDao = unsupportedProxy()
         override fun clearAllTables() = Unit
 
         @Deprecated("Deprecated in RoomDatabase")

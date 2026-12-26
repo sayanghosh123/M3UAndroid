@@ -13,6 +13,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,6 +33,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
@@ -41,6 +43,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.rounded.SettingsRemote
 import androidx.compose.material3.ExpandedFullScreenSearchBar
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
@@ -79,6 +82,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
@@ -88,9 +92,13 @@ import com.m3u.business.playlist.configuration.PlaylistConfigurationNavigation
 import com.m3u.business.playlist.ChannelWithProgramme
 import com.m3u.business.playlist.navigateToPlaylistSeries
 import com.m3u.business.playlist.shouldOpenSeriesEpisodes
+import com.m3u.core.foundation.architecture.preferences.PreferredLanguage
 import com.m3u.core.foundation.architecture.preferences.PreferencesKeys
 import com.m3u.core.foundation.architecture.preferences.ThemeStyle
 import com.m3u.core.foundation.architecture.preferences.preferenceOf
+import com.m3u.data.database.model.Channel
+import com.m3u.data.database.model.ChannelMediaTracks
+import com.m3u.data.language.ChannelLanguageFilterMode
 import com.m3u.data.service.MediaCommand
 import com.m3u.data.tv.model.RemoteDirection
 import com.m3u.i18n.R.string
@@ -129,11 +137,22 @@ fun App(
     viewModel: AppViewModel = hiltViewModel(),
 ) {
     val navController = rememberNavController()
+    val preferredLanguage by viewModel.preferredLanguage.collectAsStateWithLifecycle()
+    val mediaTracksByUrl by viewModel.mediaTracksByUrl.collectAsStateWithLifecycle()
 
     AppImpl(
         navController = navController,
         channels = viewModel.channels,
         onSearchQuery = { query -> viewModel.searchQuery.value = query },
+        preferredLanguage = preferredLanguage,
+        languageFilterMode = viewModel.languageFilterMode,
+        onLanguageFilterModeChange = { viewModel.languageFilterMode = it },
+        includeUntaggedInLanguageFilter = viewModel.includeUntaggedInLanguageFilter,
+        onIncludeUntaggedInLanguageFilterChange = {
+            viewModel.includeUntaggedInLanguageFilter = it
+        },
+        mediaTracksByUrl = mediaTracksByUrl,
+        onProbeVisibleSearchResults = viewModel::probeVisibleSearchResults,
         isRemoteControlSheetVisible = viewModel.isConnectSheetVisible,
         remoteControlSheetValue = viewModel.remoteControlSheetValue,
         openRemoteControlSheet = { viewModel.isConnectSheetVisible = true },
@@ -155,6 +174,13 @@ private fun AppImpl(
     navController: NavHostController,
     channels: Flow<PagingData<ChannelWithProgramme>>,
     onSearchQuery: (String) -> Unit,
+    preferredLanguage: String,
+    languageFilterMode: ChannelLanguageFilterMode,
+    onLanguageFilterModeChange: (ChannelLanguageFilterMode) -> Unit,
+    includeUntaggedInLanguageFilter: Boolean,
+    onIncludeUntaggedInLanguageFilterChange: (Boolean) -> Unit,
+    mediaTracksByUrl: Map<String, ChannelMediaTracks>,
+    onProbeVisibleSearchResults: (List<Channel>) -> Unit,
     isRemoteControlSheetVisible: Boolean,
     remoteControlSheetValue: RemoteControlSheetValue,
     openRemoteControlSheet: () -> Unit,
@@ -341,6 +367,14 @@ private fun AppImpl(
                 channels = arguments.channels,
                 searchBarState = arguments.searchBarState,
                 textFieldState = arguments.textFieldState,
+                preferredLanguage = arguments.preferredLanguage,
+                languageFilterMode = arguments.languageFilterMode,
+                onLanguageFilterModeChange = arguments.onLanguageFilterModeChange,
+                includeUntaggedInLanguageFilter = arguments.includeUntaggedInLanguageFilter,
+                onIncludeUntaggedInLanguageFilterChange =
+                    arguments.onIncludeUntaggedInLanguageFilterChange,
+                mediaTracksByUrl = arguments.mediaTracksByUrl,
+                onProbeVisibleSearchResults = arguments.onProbeVisibleSearchResults,
                 navigateToDestination = arguments.navigateToDestination,
                 navigateToChannel = arguments.navigateToChannel,
                 navigateToSearchSeries = arguments.navigateToSearchSeries,
@@ -357,6 +391,13 @@ private fun AppImpl(
         channels = channels,
         searchBarState = searchBarState,
         textFieldState = textFieldState,
+        preferredLanguage = preferredLanguage,
+        languageFilterMode = languageFilterMode,
+        onLanguageFilterModeChange = onLanguageFilterModeChange,
+        includeUntaggedInLanguageFilter = includeUntaggedInLanguageFilter,
+        onIncludeUntaggedInLanguageFilterChange = onIncludeUntaggedInLanguageFilterChange,
+        mediaTracksByUrl = mediaTracksByUrl,
+        onProbeVisibleSearchResults = onProbeVisibleSearchResults,
         navigateToDestination = {
             resetSearchReturnTracking()
             navController.navigate(it.name)
@@ -514,6 +555,13 @@ private class AppContentArguments(
     val channels: Flow<PagingData<ChannelWithProgramme>>,
     val searchBarState: SearchBarState,
     val textFieldState: TextFieldState,
+    val preferredLanguage: String,
+    val languageFilterMode: ChannelLanguageFilterMode,
+    val onLanguageFilterModeChange: (ChannelLanguageFilterMode) -> Unit,
+    val includeUntaggedInLanguageFilter: Boolean,
+    val onIncludeUntaggedInLanguageFilterChange: (Boolean) -> Unit,
+    val mediaTracksByUrl: Map<String, ChannelMediaTracks>,
+    val onProbeVisibleSearchResults: (List<Channel>) -> Unit,
     val navigateToDestination: (Destination) -> Unit,
     val navigateToChannel: () -> Unit,
     val navigateToSearchSeries: (Int) -> Unit,
@@ -530,6 +578,13 @@ private fun AppContent(
     channels: Flow<PagingData<ChannelWithProgramme>>,
     searchBarState: SearchBarState,
     textFieldState: TextFieldState,
+    preferredLanguage: String,
+    languageFilterMode: ChannelLanguageFilterMode,
+    onLanguageFilterModeChange: (ChannelLanguageFilterMode) -> Unit,
+    includeUntaggedInLanguageFilter: Boolean,
+    onIncludeUntaggedInLanguageFilterChange: (Boolean) -> Unit,
+    mediaTracksByUrl: Map<String, ChannelMediaTracks>,
+    onProbeVisibleSearchResults: (List<Channel>) -> Unit,
     navigateToDestination: (Destination) -> Unit,
     navigateToChannel: () -> Unit,
     navigateToSearchSeries: (Int) -> Unit,
@@ -632,29 +687,62 @@ private fun AppContent(
                     }
                 }
                 val state = rememberLazyStaggeredGridState()
-                ChannelGallery(
-                    state = state,
-                    rowCount = 1,
-                    channels = channels,
-                    zapping = null,
-                    recently = false,
-                    isVodOrSeriesPlaylist = false,
-                    onClick = { channel ->
-                        if (channel.shouldOpenSeriesEpisodes()) {
-                            navigateToSearchSeries(channel.id)
-                        } else {
-                            coroutineScope.launch {
-                                if (helper.play(MediaCommand.Common(channel.id))) {
-                                    navigateToChannel()
+                val context = LocalContext.current
+                val multiLabel = stringResource(string.ui_language_badge_multi)
+                val badgeSeparator = stringResource(string.ui_language_badge_separator)
+                val languageBadgeProvider = remember(mediaTracksByUrl, context, multiLabel, badgeSeparator) {
+                    { channel: Channel ->
+                        formatLanguageBadge(
+                            resolved = resolveChannelLanguage(channel, mediaTracksByUrl),
+                            audioTemplate = { codes ->
+                                context.getString(string.ui_language_badge_audio, codes)
+                            },
+                            subsTemplate = { codes ->
+                                context.getString(string.ui_language_badge_subs, codes)
+                            },
+                            tagTemplate = { codes ->
+                                context.getString(string.ui_language_badge_tag, codes)
+                            },
+                            multiLabel = multiLabel,
+                            separator = badgeSeparator,
+                        )
+                    }
+                }
+                Column(modifier = Modifier.fillMaxSize()) {
+                    SearchLanguageFilterBar(
+                        preferredLanguage = preferredLanguage,
+                        selectedMode = languageFilterMode,
+                        onSelectMode = onLanguageFilterModeChange,
+                        includeUntagged = includeUntaggedInLanguageFilter,
+                        onIncludeUntaggedChange = onIncludeUntaggedInLanguageFilterChange,
+                    )
+                    ChannelGallery(
+                        state = state,
+                        rowCount = 1,
+                        channels = channels,
+                        zapping = null,
+                        recently = false,
+                        isVodOrSeriesPlaylist = false,
+                        onClick = { channel ->
+                            if (channel.shouldOpenSeriesEpisodes()) {
+                                navigateToSearchSeries(channel.id)
+                            } else {
+                                coroutineScope.launch {
+                                    if (helper.play(MediaCommand.Common(channel.id))) {
+                                        navigateToChannel()
+                                    }
                                 }
                             }
-                        }
-                    },
-                    onLongClick = {},
-                    reloadThumbnail = { null },
-                    syncThumbnail = { null },
-                    contentPadding = WindowInsets.ime.asPaddingValues(),
-                )
+                        },
+                        onLongClick = {},
+                        reloadThumbnail = { null },
+                        syncThumbnail = { null },
+                        contentPadding = WindowInsets.ime.asPaddingValues(),
+                        languageBadgeProvider = languageBadgeProvider,
+                        onVisibleChannelsChanged = onProbeVisibleSearchResults,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
         AppNavHost(
@@ -723,6 +811,65 @@ private fun AppUtilityLayer(
                     contentDescription = stringResource(string.feat_setting_remote_control),
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun SearchLanguageFilterBar(
+    preferredLanguage: String,
+    selectedMode: ChannelLanguageFilterMode,
+    onSelectMode: (ChannelLanguageFilterMode) -> Unit,
+    includeUntagged: Boolean,
+    onIncludeUntaggedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val spacing = LocalSpacing.current
+    val languageLabel = PreferredLanguage.optionFor(preferredLanguage).displayName
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(spacing.small),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = spacing.medium, vertical = spacing.extraSmall),
+    ) {
+        FilterChip(
+            selected = selectedMode == ChannelLanguageFilterMode.ALL,
+            onClick = { onSelectMode(ChannelLanguageFilterMode.ALL) },
+            label = {
+                Text(stringResource(string.ui_search_language_filter_all))
+            },
+        )
+        FilterChip(
+            selected = selectedMode == ChannelLanguageFilterMode.PREFERRED_AUDIO_OR_SUBS,
+            onClick = { onSelectMode(ChannelLanguageFilterMode.PREFERRED_AUDIO_OR_SUBS) },
+            label = {
+                Text(stringResource(string.ui_search_language_filter_preferred_any, languageLabel))
+            },
+        )
+        FilterChip(
+            selected = selectedMode == ChannelLanguageFilterMode.PREFERRED_AUDIO_ONLY,
+            onClick = { onSelectMode(ChannelLanguageFilterMode.PREFERRED_AUDIO_ONLY) },
+            label = {
+                Text(stringResource(string.ui_search_language_filter_audio_only, languageLabel))
+            },
+        )
+        FilterChip(
+            selected = selectedMode == ChannelLanguageFilterMode.PREFERRED_SUBS_ONLY,
+            onClick = { onSelectMode(ChannelLanguageFilterMode.PREFERRED_SUBS_ONLY) },
+            label = {
+                Text(stringResource(string.ui_search_language_filter_subs_only, languageLabel))
+            },
+        )
+        if (selectedMode != ChannelLanguageFilterMode.ALL) {
+            FilterChip(
+                selected = includeUntagged,
+                onClick = { onIncludeUntaggedChange(!includeUntagged) },
+                label = {
+                    Text(stringResource(string.ui_search_language_filter_include_untagged))
+                },
+            )
         }
     }
 }
