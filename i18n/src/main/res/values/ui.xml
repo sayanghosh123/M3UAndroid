@@ -128,4 +128,8 @@
     <string name="ui_language_badge_tag">Tag: %1$s</string>
     <string name="ui_language_badge_multi">Multi</string>
     <string name="ui_language_badge_separator"> · </string>
+    <string name="ui_episodes_season_number">Season %1$d</string>
+    <string name="ui_episodes_season_specials">Specials</string>
+    <string name="ui_episodes_season_other">Other</string>
+    <string name="ui_episodes_season_filter_description">Season filter</string>
 </resources>
